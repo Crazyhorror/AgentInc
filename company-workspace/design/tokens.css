@@ -1,0 +1,104 @@
+/* PulseBoard MVP Design Tokens v1.0
+ * Source of truth: design/design-system.md
+ * Owner: Sofia Rossi (Lead Product Designer)
+ */
+
+:root {
+  /* Surfaces & Borders */
+  --pb-bg-canvas: #F8FAFC;
+  --pb-bg-surface: #FFFFFF;
+  --pb-bg-subtle: #F1F5F9;
+  --pb-border-default: #E2E8F0;
+  --pb-border-strong: #CBD5E1;
+
+  /* Text Hierarchy */
+  --pb-text-primary: #0F172A;
+  --pb-text-secondary: #475569;
+  --pb-text-muted: #64748B;
+  --pb-text-inverse: #FFFFFF;
+
+  /* Brand & Action Accent */
+  --pb-accent-primary: #4F46E5;
+  --pb-accent-hover: #4338CA;
+  --pb-accent-soft: #EEF2FF;
+  --pb-accent-border: #C7D2FE;
+  --pb-focus-ring: #4F46E5;
+
+  /* Semantic & Team Pulse Statuses (WCAG AA verified >= 4.5:1) */
+  --pb-status-focus-text: #4338CA;
+  --pb-status-focus-bg: #EEF2FF;
+  --pb-status-focus-dot: #4F46E5;
+
+  --pb-status-available-text: #047857;
+  --pb-status-available-bg: #ECFDF5;
+  --pb-status-available-dot: #10B981;
+
+  --pb-status-review-text: #B45309;
+  --pb-status-review-bg: #FFFBEB;
+  --pb-status-review-dot: #F59E0B;
+
+  --pb-status-away-text: #475569;
+  --pb-status-away-bg: #F1F5F9;
+  --pb-status-away-dot: #94A3B8;
+
+  --pb-danger-text: #B91C1C;
+  --pb-danger-bg: #FEF2F2;
+  --pb-danger-fill: #DC2626;
+  --pb-danger-hover: #B91C1C;
+
+  /* Typography */
+  --pb-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --pb-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --pb-text-timer: 3.5rem;
+  --pb-text-h1: 1.375rem;
+  --pb-text-h2: 1rem;
+  --pb-text-body: 0.9375rem;
+  --pb-text-sm: 0.8125rem;
+  --pb-text-xs: 0.75rem;
+
+  /* Spacing (4px base / 8px primary rhythm) */
+  --pb-space-1: 4px;
+  --pb-space-2: 8px;
+  --pb-space-3: 12px;
+  --pb-space-4: 16px;
+  --pb-space-5: 20px;
+  --pb-space-6: 24px;
+  --pb-space-8: 32px;
+
+  /* Layout */
+  --pb-container-max: 1120px;
+  --pb-grid-gap: 24px;
+
+  /* Radii */
+  --pb-radius-sm: 6px;
+  --pb-radius-md: 10px;
+  --pb-radius-lg: 16px;
+  --pb-radius-full: 9999px;
+
+  /* Elevation */
+  --pb-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
+  --pb-shadow-elevated: 0 8px 24px rgba(15, 23, 42, 0.08);
+
+  /* Motion */
+  --pb-transition-fast: 150ms cubic-bezier(0.2, 0, 0, 1);
+  --pb-transition-base: 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Shared Base Accessibility & Numeric Utilities */
+.pb-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+:where(button, input, select, textarea, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--pb-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

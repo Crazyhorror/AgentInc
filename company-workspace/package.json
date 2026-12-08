@@ -1,0 +1,11 @@
+{
+  "name": "pulseboard-mvp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PulseBoard — Local-first team productivity and focus dashboard MVP",
+  "scripts": {
+    "dev": "python3 -m http.server 4173",
+    "start": "python3 -m http.server 4173",
+    "test": "node qa/smoke-test.js"
+  }
+}

@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PulseBoard — Team Focus &amp; Async Pulse</title>
+  <link rel="stylesheet" href="design/tokens.css">
+  <link rel="stylesheet" href="styles/app.css">
+</head>
+<body>
+  <div class="pb-shell">
+    <!-- Corrupted localStorage Recovery Banner -->
+    <div id="recovery-banner" class="pb-banner pb-banner-warning" role="alert" hidden>
+      <span>&#9888; Saved workspace data couldn't be read &mdash; restored clean demo defaults.</span>
+      <button type="button" id="dismiss-recovery-btn" class="pb-btn pb-btn-ghost pb-btn-sm">Dismiss</button>
+    </div>
+
+    <!-- Storage Unavailable Notice -->
+    <div id="storage-warning-banner" class="pb-banner pb-banner-info" role="status" hidden>
+      <span>Browser storage is unavailable &mdash; changes are kept in memory for this session.</span>
+      <button type="button" id="dismiss-storage-btn" class="pb-btn pb-btn-ghost pb-btn-sm">Dismiss</button>
+    </div>
+
+    <!-- Top Bar -->
+    <header class="pb-topbar">
+      <div class="pb-brand-group">
+        <div class="pb-brand-row">
+          <span class="pb-brand-mark" aria-hidden="true"></span>
+          <h1 class="pb-brand-title">PulseBoard</h1>
+        </div>
+        <p id="header-meta" class="pb-header-meta pb-tabular">Loading session...</p>
+      </div>
+
+      <div class="pb-topbar-actions">
+        <span id="header-pulse-badge" class="pb-status-pill" data-status="Available">
+          <span class="pb-status-dot" aria-hidden="true"></span>
+          <span class="pb-status-label">Available</span>
+        </span>
+
+        <div id="reset-demo-wrap" class="pb-reset-wrap">
+          <button type="button" id="reset-demo-btn" class="pb-btn pb-btn-secondary pb-btn-sm">
+            <span aria-hidden="true">&#8634;</span> Reset Demo Data
+          </button>
+          <div id="reset-demo-confirm" class="pb-reset-confirm" role="group" aria-label="Confirm demo reset" hidden>
+            <span class="pb-reset-confirm-label">Confirm reset?</span>
+            <button type="button" id="reset-confirm-yes" class="pb-btn pb-btn-danger pb-btn-sm">Yes, Reset</button>
+            <button type="button" id="reset-confirm-cancel" class="pb-btn pb-btn-secondary pb-btn-sm">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Dashboard Grid -->
+    <main class="pb-main">
+      <div class="pb-dashboard-grid">
+        <!-- Left Column: Deep-Work Focus Timer (US-1) -->
+        <section id="timer-card" class="pb-card pb-timer-card" aria-labelledby="timer-heading" data-state="idle">
+          <div class="pb-card-header">
+            <h2 id="timer-heading" class="pb-card-title">Focus Timer</h2>
+            <span id="timer-state-badge" class="pb-status-pill" data-status="Away">
+              <span class="pb-status-dot" aria-hidden="true"></span>
+              <span id="timer-state-text">Idle</span>
+            </span>
+          </div>
+
+          <div class="pb-presets" role="radiogroup" aria-label="Focus duration presets">
+            <button type="button" class="pb-preset-btn" data-preset="15" role="radio" aria-checked="false">15m Sprint</button>
+            <button type="button" class="pb-preset-btn" data-preset="25" role="radio" aria-checked="true">25m Pomodoro</button>
+            <button type="button" class="pb-preset-btn" data-preset="50" role="radio" aria-checked="false">50m Deep Work</button>
+          </div>
+
+          <div class="pb-timer-clock-wrap">
+            <div id="timer-display" class="pb-timer-display pb-tabular" role="timer" aria-label="Focus timer countdown">25:00</div>
+            <div id="timer-progress" class="pb-progress-track" role="progressbar" aria-label="Focus session progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="timer-progress-fill" class="pb-progress-fill"></div>
+            </div>
+          </div>
+
+          <div class="pb-linked-priority">
+            <label for="timer-priority-select" class="pb-field-label">Linked Priority</label>
+            <select id="timer-priority-select" class="pb-select">
+              <option value="">None (Unlinked focus)</option>
+            </select>
+          </div>
+
+          <div id="timer-complete-banner" class="pb-complete-banner" hidden>
+            <span id="timer-complete-text" class="pb-complete-text">&#10003; Session logged!</span>
+            <button type="button" id="mark-linked-done-btn" class="pb-btn pb-btn-secondary pb-btn-sm" hidden>
+              &#10003; Mark linked priority done
+            </button>
+          </div>
+
+          <div class="pb-timer-controls">
+            <button type="button" id="timer-primary-btn" class="pb-btn pb-btn-primary pb-btn-lg">
+              &#9654; Start Focus <kbd class="pb-kbd" aria-hidden="true">Space</kbd>
+            </button>
+            <button type="button" id="timer-reset-btn" class="pb-btn pb-btn-secondary pb-btn-lg">
+              &#8634; Reset <kbd class="pb-kbd" aria-hidden="true">R</kbd>
+            </button>
+          </div>
+
+          <label class="pb-checkbox-row" for="auto-sync-checkbox">
+            <input type="checkbox" id="auto-sync-checkbox" checked>
+            <span>Auto-switch my Pulse to Deep Focus on start</span>
+          </label>
+        </section>
+
+        <!-- Right Column: Today's Top-3 Priorities (US-2) -->
+        <section class="pb-card pb-priorities-card" aria-labelledby="priorities-heading">
+          <div class="pb-card-header">
+            <h2 id="priorities-heading" class="pb-card-title">Today's Top 3</h2>
+            <span id="priorities-count-badge" class="pb-meta-pill pb-tabular">0 / 3</span>
+          </div>
+
+          <div id="priorities-celebrate-banner" class="pb-celebrate-banner" hidden>
+            <strong>&#10003; All 3 priorities complete!</strong>
+            <span>Great focus today.</span>
+          </div>
+
+          <div id="priorities-empty-state" class="pb-empty-state" hidden>
+            <div class="pb-empty-icon" aria-hidden="true">&#9678;</div>
+            <p class="pb-empty-title">No priorities yet</p>
+            <p class="pb-empty-desc">Pick up to 3 high-impact tasks to anchor your focus today.</p>
+          </div>
+
+          <ol id="priorities-list" class="pb-priorities-list"></ol>
+
+          <form id="add-priority-form" class="pb-add-priority-form" novalidate>
+            <label for="add-priority-input" class="sr-only">Add a daily priority</label>
+            <input
+              id="add-priority-input"
+              class="pb-input"
+              type="text"
+              maxlength="140"
+              placeholder="What matters most today?"
+              autocomplete="off"
+            >
+            <button type="submit" id="add-priority-btn" class="pb-btn pb-btn-primary">Add</button>
+          </form>
+
+          <p id="priorities-cap-note" class="pb-helper-text" hidden>
+            Top 3 set &mdash; complete or remove one to add another.
+          </p>
+          <p id="priorities-tip" class="pb-helper-text pb-helper-muted">
+            Tip: Click a title or press &#9998; to inline-edit (Enter saves, Esc cancels).
+          </p>
+        </section>
+
+        <!-- Full-Width Bottom Strip: Async Team Pulse (US-3) -->
+        <section class="pb-card pb-pulse-card" aria-labelledby="pulse-heading">
+          <div class="pb-card-header">
+            <h2 id="pulse-heading" class="pb-card-title">Async Team Pulse</h2>
+            <span id="pulse-team-count" class="pb-meta-pill pb-tabular">4 teammates</span>
+          </div>
+
+          <form id="pulse-checkin-form" class="pb-checkin-bar" novalidate>
+            <span class="pb-checkin-label">My Check-In</span>
+            <label for="my-pulse-status" class="sr-only">My status</label>
+            <select id="my-pulse-status" class="pb-select pb-select-compact">
+              <option value="Deep Focus">Deep Focus</option>
+              <option value="Available">Available</option>
+              <option value="In Review">In Review</option>
+              <option value="Away">Away</option>
+            </select>
+
+            <label for="my-pulse-headline" class="sr-only">Focus headline</label>
+            <input
+              id="my-pulse-headline"
+              class="pb-input pb-checkin-input"
+              type="text"
+              maxlength="80"
+              placeholder="What are you focusing on?"
+              autocomplete="off"
+            >
+
+            <div class="pb-checkin-actions">
+              <button type="submit" id="my-pulse-save-btn" class="pb-btn pb-btn-secondary">Update</button>
+              <span id="my-pulse-saved" class="pb-saved-indicator" aria-live="polite"></span>
+            </div>
+          </form>
+
+          <div id="teammates-grid" class="pb-teammates-grid" aria-label="Team status feed"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Screen Reader Live Announcements -->
+    <div id="timer-live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+    <div id="app-live-region" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+  </div>
+
+  <script defer src="src/storage.js"></script>
+  <script defer src="src/app.js"></script>
+</body>
+</html>
