@@ -375,6 +375,7 @@ export function createInitialSandboxSnapshot(): CompanySnapshot {
       { id: 'claude-sonnet-5-5-high', label: 'Claude Sonnet 5.5 (High)' },
     ],
     agyAvailable: false,
+    claudeAvailable: false,
     workspaceInfo: {
       currentPath: 'sample-studio-workspace',
       displayName: 'sample-studio-workspace',

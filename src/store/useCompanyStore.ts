@@ -49,6 +49,7 @@ export interface BridgeTestResult {
   reachable: boolean;
   authorized: boolean;
   agyAvailable: boolean;
+  claudeAvailable: boolean;
   modelCount: number;
   message: string;
 }
@@ -158,6 +159,7 @@ interface CompanyState {
   deliveries: WorkDelivery[];
   availableModels: Array<{ id: string; label: string }>;
   agyAvailable: boolean;
+  claudeAvailable: boolean;
   streamsByAgent: Record<string, StreamLine[]>;
   workspaceInfo: WorkspaceInfo | null;
   workspaceReady: boolean;
@@ -312,6 +314,7 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
       deliveries: snap.deliveries ?? [],
       availableModels: snap.availableModels,
       agyAvailable: snap.agyAvailable,
+      claudeAvailable: Boolean(snap.claudeAvailable),
       workspaceInfo: snap.workspaceInfo,
       workspaceReady: Boolean(snap.workspaceInfo?.configured),
     });
@@ -552,6 +555,7 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
     deliveries: [],
     availableModels: [],
     agyAvailable: false,
+    claudeAvailable: false,
     streamsByAgent: {},
     workspaceInfo: null,
     workspaceReady: false,
@@ -947,6 +951,7 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
             reachable: false,
             authorized: false,
             agyAvailable: false,
+            claudeAvailable: false,
             modelCount: 0,
             message: `Bridge returned HTTP ${healthRes.status}.`,
           };
@@ -954,25 +959,33 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
         const health = (await healthRes.json()) as {
           ok?: boolean;
           agyAvailable?: boolean;
+          claudeAvailable?: boolean;
           modelCount?: number;
         };
 
         try {
           await bridgeFetch<CompanySnapshot>('/api/snapshot', undefined, { url, token });
+          const clis = [
+            health.claudeAvailable ? 'Claude Code' : null,
+            health.agyAvailable ? 'Antigravity (agy)' : null,
+          ].filter(Boolean);
           return {
             reachable: true,
             authorized: true,
             agyAvailable: Boolean(health.agyAvailable),
+            claudeAvailable: Boolean(health.claudeAvailable),
             modelCount: Number(health.modelCount ?? 0),
-            message: health.agyAvailable
-              ? `Connected! Antigravity CLI ready (${health.modelCount ?? 0} models).`
-              : 'Bridge reachable & authorized (agy CLI not detected, Demo Sim available).',
+            message:
+              clis.length > 0
+                ? `Connected! ${clis.join(' & ')} ready (${health.modelCount ?? 0} models).`
+                : 'Bridge reachable & authorized (no local CLI detected, Demo Sim available).',
           };
         } catch (authErr) {
           return {
             reachable: true,
             authorized: false,
             agyAvailable: Boolean(health.agyAvailable),
+            claudeAvailable: Boolean(health.claudeAvailable),
             modelCount: Number(health.modelCount ?? 0),
             message:
               authErr instanceof Error
@@ -985,6 +998,7 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
           reachable: false,
           authorized: false,
           agyAvailable: false,
+          claudeAvailable: false,
           modelCount: 0,
           message: `Cannot reach ${url || 'local server'}. Run "npm run bridge" on your computer first.`,
         };
@@ -998,9 +1012,11 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
       applySnapshot(snap);
       openBridgeSocket(cfg);
       set({
-        toast: snap.agyAvailable
-          ? `Connected to your Local Antigravity Bridge (${snap.availableModels.length} models ready)!`
-          : 'Connected to local AgentInc bridge!',
+        toast: snap.claudeAvailable && snap.settings.runnerMode === 'claude'
+          ? `Connected to Local Bridge — Claude Code CLI ready (${snap.availableModels.length} models)!`
+          : snap.agyAvailable
+            ? `Connected to your Local Antigravity Bridge (${snap.availableModels.length} models ready)!`
+            : 'Connected to local AgentInc bridge!',
       });
     },
 

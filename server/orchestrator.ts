@@ -10,6 +10,7 @@ import type {
   CompanySettings,
   CompanySnapshot,
   OfficeZone,
+  RunnerMode,
   ServerWsMessage,
   TaskItem,
   WorkDelivery,
@@ -21,7 +22,8 @@ import type {
 import { classifyFile } from '../shared/fileTypes.js';
 import { normalizeAgentModelAndEffort } from '../shared/models.js';
 import { CompanyStore, DEFAULT_WORKSPACE_DIR, ROLE_TO_DESK } from './db.js';
-import { checkAgyAvailable, listAgyModels, runAgyTurn } from './agyRunner.js';
+import { checkAgyAvailable, FALLBACK_MODELS, listAgyModels, runAgyTurn } from './agyRunner.js';
+import { checkClaudeAvailable, CLAUDE_MODELS, runClaudeTurn } from './claudeRunner.js';
 import { runDemoTurn, type RunnerCallbacks, type StructuredTurnResult } from './demoRunner.js';
 
 const MAX_TEXT_PREVIEW_BYTES = 512 * 1024;
@@ -31,8 +33,10 @@ export class CompanyOrchestrator {
   public readonly store: CompanyStore;
   private listeners = new Set<(msg: ServerWsMessage) => void>();
   private busyAgents = new Set<string>();
+  private agyModels: Array<{ id: string; label: string }> = FALLBACK_MODELS;
   private availableModels: Array<{ id: string; label: string }> = [];
   private agyAvailable = false;
+  private claudeAvailable = false;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private standupCheckTimer: ReturnType<typeof setInterval> | null = null;
   private lastStandupDate: string | null = null;
@@ -46,12 +50,32 @@ export class CompanyOrchestrator {
     }
   }
 
-  async init() {
-    this.agyAvailable = await checkAgyAvailable();
-    this.availableModels = await listAgyModels();
-    if (!this.agyAvailable) {
-      this.store.saveSettings({ runnerMode: 'demo' });
+  private getModelsForMode(mode: RunnerMode): Array<{ id: string; label: string }> {
+    if (mode === 'claude' || (!this.agyAvailable && this.claudeAvailable)) {
+      return CLAUDE_MODELS;
     }
+    return this.agyAvailable ? this.agyModels : FALLBACK_MODELS;
+  }
+
+  async init() {
+    [this.agyAvailable, this.claudeAvailable] = await Promise.all([
+      checkAgyAvailable(),
+      checkClaudeAvailable(),
+    ]);
+    this.agyModels = this.agyAvailable ? await listAgyModels() : FALLBACK_MODELS;
+
+    const currentSettings = this.store.getSettings();
+    let effectiveMode: RunnerMode = currentSettings.runnerMode;
+    if (effectiveMode === 'agy' && !this.agyAvailable) {
+      effectiveMode = this.claudeAvailable ? 'claude' : 'demo';
+      this.store.saveSettings({ runnerMode: effectiveMode });
+    } else if (effectiveMode === 'claude' && !this.claudeAvailable) {
+      effectiveMode = this.agyAvailable ? 'agy' : 'demo';
+      this.store.saveSettings({ runnerMode: effectiveMode });
+    }
+
+    this.availableModels = this.getModelsForMode(effectiveMode);
+
     // Sync all stored agents against discovered model families so model & effort never conflict
     for (const agent of this.store.getAgents()) {
       const synced = normalizeAgentModelAndEffort(this.availableModels, agent.model, agent.effort);
@@ -90,6 +114,7 @@ export class CompanyOrchestrator {
       deliveries: this.store.getDeliveries(),
       availableModels: this.availableModels,
       agyAvailable: this.agyAvailable,
+      claudeAvailable: this.claudeAvailable,
       workspaceInfo: this.getWorkspaceInfo(),
     };
   }
@@ -359,8 +384,20 @@ export class CompanyOrchestrator {
   }
 
   updateSettings(patch: Partial<CompanySettings>): CompanySettings {
+    const prev = this.store.getSettings();
     const updated = this.store.saveSettings(patch);
-    this.broadcast({ type: 'settings_updated', payload: updated });
+    if (patch.runnerMode && patch.runnerMode !== prev.runnerMode) {
+      this.availableModels = this.getModelsForMode(updated.runnerMode);
+      for (const agent of this.store.getAgents()) {
+        const synced = normalizeAgentModelAndEffort(this.availableModels, agent.model, agent.effort);
+        if (synced.model !== agent.model || synced.effort !== agent.effort) {
+          this.store.updateAgent(agent.id, synced);
+        }
+      }
+      this.broadcast({ type: 'snapshot', payload: this.getSnapshot() });
+    } else {
+      this.broadcast({ type: 'settings_updated', payload: updated });
+    }
     this.startSchedulers();
     return updated;
   }
@@ -895,6 +932,7 @@ export class CompanyOrchestrator {
       const workspaceDir = this.getWorkspaceDir();
       fs.mkdirSync(workspaceDir, { recursive: true });
       const useAgy = settings.runnerMode === 'agy' && this.agyAvailable;
+      const useClaude = settings.runnerMode === 'claude' && this.claudeAvailable;
       const result = useAgy
         ? await runAgyTurn({
             agent,
@@ -903,17 +941,25 @@ export class CompanyOrchestrator {
             permissionMode: settings.agyPermissionMode,
             callbacks,
           })
-        : await runDemoTurn({
-            agent,
-            task,
-            prompt,
-            workspaceDir,
-            isResume,
-            ceoAnswer,
-            isStandup,
-            isHeartbeat,
-            callbacks,
-          });
+        : useClaude
+          ? await runClaudeTurn({
+              agent,
+              prompt,
+              workspaceDir,
+              permissionMode: settings.agyPermissionMode,
+              callbacks,
+            })
+          : await runDemoTurn({
+              agent,
+              task,
+              prompt,
+              workspaceDir,
+              isResume,
+              ceoAnswer,
+              isStandup,
+              isHeartbeat,
+              callbacks,
+            });
 
       const refreshed = this.store.getAgent(agent.id) ?? agent;
       this.store.updateAgent(agent.id, {

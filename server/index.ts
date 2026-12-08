@@ -160,6 +160,7 @@ async function bootstrap() {
       bridge: true,
       version: '1.0.0',
       agyAvailable: snap.agyAvailable,
+      claudeAvailable: snap.claudeAvailable,
       modelCount: snap.availableModels.length,
       requiresTokenForRemote: true,
     });
@@ -448,7 +449,14 @@ async function bootstrap() {
       `  Antigravity:   ${
         snap.agyAvailable
           ? `CONNECTED (${snap.availableModels.length} models ready)`
-          : 'NOT FOUND (Demo Sim fallback)'
+          : 'NOT FOUND'
+      }`
+    );
+    console.log(
+      `  Claude Code:   ${
+        snap.claudeAvailable
+          ? `CONNECTED (${snap.settings.runnerMode === 'claude' ? 'ACTIVE' : 'READY'})`
+          : 'NOT FOUND'
       }`
     );
     if (hostedUrl) {

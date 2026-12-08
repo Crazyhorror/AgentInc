@@ -122,6 +122,7 @@ export function CompanyModals() {
         reachable: false,
         authorized: false,
         agyAvailable: false,
+        claudeAvailable: false,
         modelCount: 0,
         message: err instanceof Error ? err.message : 'Failed to connect to bridge.',
       });
@@ -190,8 +191,8 @@ export function CompanyModals() {
         open={openModal === 'connect'}
         onClose={() => setOpenModal(null)}
         kicker="LOCAL COMPANION BRIDGE"
-        title="Connect Your Local Antigravity CLI"
-        subtitle="Run AgentInc on your own Google Antigravity account privately — your credentials and local workspace stay on your machine."
+        title="Connect Your Local CLI Bridge"
+        subtitle="Run AgentInc on your own Claude Code (claude) or Google Antigravity (agy) account privately — your credentials and local workspace stay on your machine."
       >
         <div className="bridge-modal-body">
           <div className="bridge-step-box">
@@ -200,8 +201,8 @@ export function CompanyModals() {
               <span>Step 1 · Start the local companion bridge on your computer</span>
             </div>
             <p className="bridge-help-text">
-              Make sure you are signed into the official <code>agy</code> CLI locally, then start the AgentInc
-              companion bridge. It prints your one-time <strong>Pairing Token</strong> and an auto-pair URL:
+              Make sure you are signed into <code>claude</code> or <code>agy</code> locally, then start the
+              AgentInc companion bridge. It prints your one-time <strong>Pairing Token</strong> and an auto-pair URL:
             </p>
             <div className="cmd-copy-row">
               <code>{bridgeCommand}</code>
@@ -489,8 +490,8 @@ export function CompanyModals() {
         open={openModal === 'settings'}
         onClose={() => setOpenModal(null)}
         kicker="STUDIO CHARTER & SCHEDULE"
-        title="Startup & Antigravity Settings"
-        subtitle="Configure your studio mission, proactive cadence, and Antigravity CLI execution guardrails."
+        title="Startup & CLI Settings"
+        subtitle="Configure your studio mission, proactive cadence, and CLI execution guardrails (Claude Code / Antigravity)."
       >
         <form className="studio-form" onSubmit={(e) => void handleSaveSettings(e)}>
           <div className="field">
@@ -518,7 +519,7 @@ export function CompanyModals() {
           </div>
 
           <fieldset className="radio-fieldset">
-            <legend>Antigravity CLI Permission Mode (--mode + --sandbox)</legend>
+            <legend>CLI Permission Mode (Claude Code / Antigravity)</legend>
             <div className="radio-row">
               {(
                 [

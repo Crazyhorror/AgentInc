@@ -14,6 +14,7 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
+import type { RunnerMode } from '../../shared/types';
 import { useCompanyStore } from '../store/useCompanyStore';
 import { AgentIncLogo } from './AgentIncLogo';
 
@@ -23,6 +24,7 @@ export function TopBar() {
     connected,
     settings,
     agyAvailable,
+    claudeAvailable,
     questions,
     deliveries,
     workspaceInfo,
@@ -40,22 +42,28 @@ export function TopBar() {
   const pendingQuestions = questions.filter((q) => q.status === 'pending');
   const unopenedDeliveries = deliveries.filter((d) => !d.opened);
 
-  const handleToggleRunner = async () => {
+  const handleSelectRunner = async (next: RunnerMode) => {
     if (!settings) return;
     if (connectionMode !== 'bridge') {
       setOpenModal('connect');
       return;
     }
-    const next = settings.runnerMode === 'agy' ? 'demo' : 'agy';
     if (next === 'agy' && !agyAvailable) {
-      setToast('agy CLI not detected on your bridge machine — staying in Demo Sim mode.');
+      setToast('Antigravity CLI (agy) not detected on your bridge machine.');
       return;
     }
+    if (next === 'claude' && !claudeAvailable) {
+      setToast('Claude Code CLI (claude) not detected on your bridge machine.');
+      return;
+    }
+    if (settings.runnerMode === next) return;
     await updateSettings({ runnerMode: next });
     setToast(
-      next === 'agy'
-        ? 'Switched to Live Antigravity CLI (agy) models!'
-        : 'Switched to fast Demo Sim mode (no LLM quota used).'
+      next === 'claude'
+        ? 'Switched to Live Claude Code CLI (claude)!'
+        : next === 'agy'
+          ? 'Switched to Live Antigravity CLI (agy)!'
+          : 'Switched to fast Demo Sim mode (no LLM quota used).'
     );
   };
 
@@ -152,23 +160,38 @@ export function TopBar() {
 
         <div className="rail-brass-divider" aria-hidden="true" />
 
-        {/* Antigravity Bridge / Runner Patch Switch */}
+        {/* Local CLI Bridge / Runner Mode Switcher */}
         {connectionMode === 'bridge' ? (
           <>
-            <button
-              type="button"
-              className={`desk-instrument runner-switch ${settings?.runnerMode === 'agy' ? 'live' : 'sim'}`}
-              onClick={() => void handleToggleRunner()}
-              title="Toggle between live Antigravity CLI (agy) execution and instant Demo Simulation"
-            >
-              <Zap size={13} />
-              <span>{settings?.runnerMode === 'agy' ? 'Live agy' : 'Demo Sim'}</span>
-            </button>
+            <div className="runner-mode-group" role="group" aria-label="Agent runner mode">
+              {(
+                [
+                  { id: 'demo', label: 'Demo', title: 'Instant Demo Simulation (no LLM usage)', available: true },
+                  { id: 'claude', label: 'Claude', title: claudeAvailable ? 'Live Claude Code CLI (claude)' : 'Claude Code CLI (claude) not detected', available: claudeAvailable },
+                  { id: 'agy', label: 'agy', title: agyAvailable ? 'Live Antigravity CLI (agy)' : 'Antigravity CLI (agy) not detected', available: agyAvailable },
+                ] as const
+              ).map((opt) => {
+                const active = settings?.runnerMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`runner-pill ${active ? 'active' : ''} ${opt.id !== 'demo' && active ? 'live' : ''} ${!opt.available ? 'unavailable' : ''}`}
+                    onClick={() => void handleSelectRunner(opt.id)}
+                    title={opt.title}
+                  >
+                    {opt.id !== 'demo' && active && <Zap size={11} />}
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
             <button
               type="button"
               className="desk-instrument bridge-ok"
               onClick={() => setOpenModal('connect')}
-              title="Manage Local Antigravity Companion Bridge"
+              title="Manage Local Companion Bridge"
             >
               <Link2 size={13} />
               <span>Bridge</span>
@@ -179,10 +202,10 @@ export function TopBar() {
             type="button"
             className="desk-instrument runner-switch live"
             onClick={() => setOpenModal('connect')}
-            title="Pair with your local Antigravity CLI (agy)"
+            title="Pair with your local Claude Code or Antigravity CLI bridge"
           >
             <Link2 size={13} />
-            <span>Connect agy</span>
+            <span>Connect CLI</span>
           </button>
         )}
 

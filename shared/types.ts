@@ -34,7 +34,7 @@ export type TaskStatus =
 
 export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent';
 
-export type RunnerMode = 'agy' | 'demo';
+export type RunnerMode = 'agy' | 'claude' | 'demo';
 
 export type LightingPreset = 'day' | 'sunset' | 'night';
 
@@ -192,6 +192,7 @@ export interface CompanySnapshot {
   deliveries: WorkDelivery[];
   availableModels: Array<{ id: string; label: string }>;
   agyAvailable: boolean;
+  claudeAvailable: boolean;
   workspaceInfo: WorkspaceInfo;
 }
 
