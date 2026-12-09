@@ -1333,7 +1333,7 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
             set((s) => ({
               agents: s.agents.map((a) =>
                 a.id === agent.id
-                  ? { ...a, visualState: 'IDLE', targetZone: deskZone(a.id), statusDetail: 'Got CEO guidance' }
+                  ? { ...a, visualState: 'IDLE', targetZone: deskZone(a.id), statusDetail: 'Got your answer' }
                   : a
               ),
             }));

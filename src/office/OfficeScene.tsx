@@ -20,6 +20,8 @@ interface OfficeSceneProps {
   lighting: LightingPreset;
   selectedAgentId: string | null;
   followSelected: boolean;
+  /** The side panel covers the right of the canvas; keep the office in the visible part. */
+  panelOpen: boolean;
   hasPendingQuestions: boolean;
   pendingDeliveriesCount: number;
   onSelectAgent: (agentId: string | null) => void;
@@ -41,8 +43,10 @@ function CameraRigAndProjector({
   tagNodesRef,
   landmarkNodesRef,
   wingWidth,
+  panelOpen,
 }: {
   wingWidth: number;
+  panelOpen: boolean;
   selectedAgentId: string | null;
   followSelected: boolean;
   positionsRef: React.MutableRefObject<Record<string, Vec2>>;
@@ -54,22 +58,37 @@ function CameraRigAndProjector({
   const centerX = wingWidth / 2;
   const desiredTarget = useRef(new THREE.Vector3(centerX, 0.7, -0.35));
   const { camera, size } = useThree();
-  const initializedRef = useRef(false);
+  const fitKeyRef = useRef<string | null>(null);
+
+  // Width hidden behind the side panel (368px + 14px margin); on narrow screens it overlays everything anyway.
+  const rightInset = panelOpen && size.width > 900 ? 382 : 0;
+
+  // Shift the rendered view so the office is centred in the part of the canvas you can see.
+  useEffect(() => {
+    if (!(camera instanceof THREE.OrthographicCamera)) return;
+    if (rightInset > 0) camera.setViewOffset(size.width, size.height, rightInset / 2, 0, size.width, size.height);
+    else camera.clearViewOffset();
+    camera.updateProjectionMatrix();
+  }, [camera, size.width, size.height, rightInset]);
 
   // Auto-fit orthographic zoom cleanly to viewport dimensions on mount & resize
   useEffect(() => {
     if (camera instanceof THREE.OrthographicCamera) {
-      const fitZoom = Math.max(14, Math.min(44, Math.min(size.width / (22 + wingWidth), size.height / (16 + wingWidth * 0.55))));
-      if (!initializedRef.current) {
+      const visibleWidth = size.width - rightInset;
+      const fitZoom = Math.max(14, Math.min(44, Math.min(visibleWidth / (22 + wingWidth), size.height / (16 + wingWidth * 0.55))));
+      // Re-fit on first load and whenever the visible floor changes (team size, panel open/closed);
+      // a plain window resize only clamps, so the user's own zoom survives.
+      const fitKey = `${wingWidth}|${rightInset}`;
+      if (fitKeyRef.current !== fitKey) {
         camera.zoom = fitZoom;
         camera.updateProjectionMatrix();
-        initializedRef.current = true;
+        fitKeyRef.current = fitKey;
       } else {
         camera.zoom = Math.max(18, Math.min(camera.zoom, fitZoom * 1.45));
         camera.updateProjectionMatrix();
       }
     }
-  }, [camera, size.width, size.height, wingWidth]);
+  }, [camera, size.width, size.height, wingWidth, rightInset]);
 
   useFrame((_, rawDelta) => {
     const controls = controlsRef.current;
@@ -142,6 +161,7 @@ export function OfficeScene({
   lighting,
   selectedAgentId,
   followSelected,
+  panelOpen,
   hasPendingQuestions,
   pendingDeliveriesCount,
   onSelectAgent,
@@ -248,6 +268,7 @@ export function OfficeScene({
           tagNodesRef={tagNodesRef}
           landmarkNodesRef={landmarkNodesRef}
           wingWidth={layout.wingWidth}
+          panelOpen={panelOpen}
         />
       </Canvas>
 

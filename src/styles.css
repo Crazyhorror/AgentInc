@@ -3652,6 +3652,10 @@ dialog.studio-dialog.wide {
   max-height: min(52vh, 460px);
   overflow-y: auto;
 }
+/* Keep cards full height and scroll the list instead of squashing them in big teams. */
+.lanyard-cards-list > .staff-id-badge {
+  flex-shrink: 0;
+}
 
 /* Person tab: profile + chat */
 .person-pane {

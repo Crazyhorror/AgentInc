@@ -360,7 +360,7 @@ export class CompanyOrchestrator {
       this.setAgentState(agent.id, {
         visualState: 'TASK_FINISHED',
         targetZone: 'ceo_desk',
-        statusDetail: 'Deliverable handed over to CEO!',
+        statusDetail: 'Handed the work to you',
       });
       const nextZone: OfficeZone = Math.random() < 0.35 ? 'coffee_lounge' : deskZone(agent.id);
       setTimeout(() => {
@@ -681,7 +681,7 @@ export class CompanyOrchestrator {
       this.setAgentState(agentId, {
         visualState: 'THINKING',
         targetZone: deskZone(agent.id),
-        statusDetail: 'Responding to CEO message',
+        statusDetail: 'Replying to you',
         activeTool: null,
       });
 
@@ -728,7 +728,7 @@ export class CompanyOrchestrator {
       this.setAgentState(agent.id, {
         visualState: 'IDLE',
         targetZone: deskZone(agent.id),
-        statusDetail: 'Received CEO guidance',
+        statusDetail: 'Got your answer',
       });
     }
 
@@ -925,7 +925,7 @@ export class CompanyOrchestrator {
       this.setAgentState(eng.id, {
         visualState: 'DELIVERING',
         targetZone: 'ceo_desk',
-        statusDetail: 'Handing completed dossier to CEO!',
+        statusDetail: 'Bringing the finished work to you',
         activeTool: null,
       });
       // Sofia goes back to desk thinking
@@ -1235,7 +1235,7 @@ export class CompanyOrchestrator {
       this.emitActivity({
         agentId: agent.id,
         kind: 'question',
-        summary: `${agent.name} has a question for the CEO`,
+        summary: `${agent.name} has a question for you`,
         detail: outcome.question.text,
       });
       return;
@@ -1303,8 +1303,8 @@ export class CompanyOrchestrator {
           currentTaskId: null,
           statusDetail:
             deliverables.length > 0
-              ? `Handing over ${deliverables[0]} to CEO`
-              : `Delivering "${task?.title ?? 'work'}" to CEO`,
+              ? `Bringing ${deliverables[0]} to you`
+              : `Bringing "${task?.title ?? 'work'}" to you`,
           activeTool: null,
           collaboratingWith: null,
         });
@@ -1323,7 +1323,7 @@ export class CompanyOrchestrator {
             this.setAgentState(agent.id, {
               visualState: 'IDLE',
               targetZone: nextZone,
-              statusDetail: nextZone === 'coffee_lounge' ? 'Left dossier on CEO desk · coffee break' : 'Left dossier on CEO desk',
+              statusDetail: nextZone === 'coffee_lounge' ? 'Left the file on your desk · coffee break' : 'Left the file on your desk',
             });
           }
         }, 14_000);

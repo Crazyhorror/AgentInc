@@ -624,7 +624,7 @@ export async function runSandboxTask(
     activeTool: null,
     dailyRuns: agent.dailyRuns + 1,
     totalTokens: agent.totalTokens + 1180,
-    statusDetail: `Handing over ${relPath} to CEO`,
+    statusDetail: `Bringing ${relPath} to you`,
   });
   cb.addActivity({
     id: uid('act'),
@@ -641,7 +641,7 @@ export async function runSandboxTask(
     cb.updateAgent(id, {
       visualState: 'IDLE',
       targetZone: Math.random() < 0.35 ? 'coffee_lounge' : deskZone(id),
-      statusDetail: 'Left dossier on CEO desk',
+      statusDetail: 'Left the file on your desk',
     });
   }
 }
@@ -665,9 +665,9 @@ export async function runSandboxChat(agentId: string, message: string, cb: Sandb
   cb.updateAgent(id, {
     visualState: 'THINKING',
     targetZone: deskZone(id),
-    statusDetail: 'Responding to CEO message',
+    statusDetail: 'Replying to you',
   });
-  cb.pushStream(id, { kind: 'thought', text: `Reading CEO note: "${message.slice(0, 64)}"` });
+  cb.pushStream(id, { kind: 'thought', text: `Reading your message: "${message.slice(0, 64)}"` });
   await sleep(1200);
 
   cb.updateAgent(id, {
@@ -691,7 +691,7 @@ export async function runSandboxChat(agentId: string, message: string, cb: Sandb
   cb.updateAgent(id, {
     visualState: 'TASK_FINISHED',
     activeTool: null,
-    statusDetail: 'Replied to CEO',
+    statusDetail: 'Replied to you',
   });
 
   await sleep(2600);

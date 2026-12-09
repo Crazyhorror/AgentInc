@@ -24,6 +24,7 @@ export function App() {
     lighting,
     selectedAgentId,
     followSelected,
+    panelOpen,
     openModal,
     arrivedDelivery,
     activeFolder,
@@ -69,6 +70,7 @@ export function App() {
           lighting={lighting}
           selectedAgentId={selectedAgentId}
           followSelected={followSelected}
+          panelOpen={panelOpen}
           hasPendingQuestions={pendingQuestionsCount > 0}
           pendingDeliveriesCount={unopenedDeliveries.length}
           onSelectAgent={(id) => selectAgent(id, Boolean(id))}

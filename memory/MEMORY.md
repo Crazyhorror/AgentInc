@@ -6,7 +6,8 @@
 - **Origin:** `https://github.com/Crazyhorror/AgentInc`, `main` at `332a073`; local tree was synced with GitHub, then the work below was added **uncommitted**.
 - **Done (uncommitted):** custom companies (templates, 1–12 employees, hire/remove/rebuild API, per-employee desks + east-wing office layout), plain-language UI pass (top bar, side panel with per-person chat, tasks grouped by status, settings with engine choice), Electron desktop app (`electron/main.cjs`, `npm run desktop*`).
 - **Verified:** `tsc --noEmit` clean; `npm run build` and `npm run build:desktop` pass; browser at `:5173` — add 5th person → desk appears in east wing, remove → back to 4; packaged `release/linux-unpacked/agentinc` starts its server, serves the UI, and leaves no processes after quit.
-- **Not yet verified:** a live Claude/agy turn using the new `assignee_id`/`to_id` schema; Windows/macOS installers (only Linux unpacked was built); a team of 9–12 people visually.
+- **Not yet verified:** a live Claude/agy turn using the new `assignee_id`/`to_id` schema; Windows/macOS installers (only Linux unpacked was built).
+- **12-person office verified (2026-12-09):** desks, meeting walk, far-wing task → hand-off → delivery all work. The camera offsets for the open side panel (`setViewOffset`) and re-fits zoom when the panel toggles or the team size changes.
 
 ## Environment & Machine Facts
 - **Current machine: Linux** (Node 22, repo on a slow external drive — builds take ~1 min). Both `claude` and `agy` CLIs are in `~/.local/bin`. Electron 45 bundles Node 24 with `node:sqlite` working.
