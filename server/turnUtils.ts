@@ -59,7 +59,6 @@ export function coerceStructuredResult(raw: unknown, fallbackText: string): Stru
     }
   }
 
-  const validRoles = new Set(['pm', 'engineer', 'designer', 'qa']);
   const validPriorities = new Set(['low', 'medium', 'high', 'urgent']);
 
   const proposed_tasks: StructuredTurnResult['proposed_tasks'] = Array.isArray(obj.proposed_tasks)
@@ -68,9 +67,8 @@ export function coerceStructuredResult(raw: unknown, fallbackText: string): Stru
         .map((t) => ({
           title: String(t.title ?? '').trim(),
           description: String(t.description ?? '').trim(),
-          assignee_role: validRoles.has(String(t.assignee_role))
-            ? (String(t.assignee_role) as 'pm' | 'engineer' | 'designer' | 'qa')
-            : 'pm',
+          // Roster ids are validated by the orchestrator, which knows the current team.
+          assignee_id: String(t.assignee_id ?? t.assignee_role ?? '').trim(),
           priority: validPriorities.has(String(t.priority))
             ? (String(t.priority) as 'low' | 'medium' | 'high' | 'urgent')
             : 'medium',
@@ -82,10 +80,7 @@ export function coerceStructuredResult(raw: unknown, fallbackText: string): Stru
     ? obj.messages
         .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
         .map((m) => ({
-          to_role:
-            validRoles.has(String(m.to_role)) || m.to_role === 'all'
-              ? (String(m.to_role) as 'pm' | 'engineer' | 'designer' | 'qa' | 'all')
-              : 'all',
+          to_id: String(m.to_id ?? m.to_role ?? 'all').trim() || 'all',
           content: String(m.content ?? '').trim(),
         }))
         .filter((m) => m.content.length > 0)

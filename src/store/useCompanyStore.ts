@@ -17,11 +17,19 @@ import type {
 } from '../../shared/types';
 import { classifyFile } from '../../shared/fileTypes';
 import { normalizeAgentModelAndEffort } from '../../shared/models';
+import {
+  buildAgentFromSpec,
+  deskZone,
+  getLeadAgent,
+  MAX_EMPLOYEES,
+  planTeam,
+  validateEmployeeSpec,
+  type EmployeeSpec,
+} from '../../shared/company';
 import type { FolderInspectionTarget } from '../components/InteractiveFolder3D';
 import {
   createInitialSandboxSnapshot,
   INITIAL_VIRTUAL_FILES,
-  ROLE_TO_DESK,
   runSandboxChat,
   runSandboxShowcase,
   runSandboxStandup,
@@ -140,7 +148,26 @@ function withBridgeUrl(baseUrl: string, relUrl: string | null): string | null {
   return `${baseUrl}${relUrl}`;
 }
 
-type ModalKind = null | 'new-task' | 'questions' | 'settings' | 'connect' | 'workspace' | 'shelf';
+type ModalKind = null | 'new-task' | 'questions' | 'settings' | 'connect' | 'workspace' | 'shelf' | 'company';
+
+/** Profile fields the user may edit on an employee. */
+export type AgentEdit = Partial<
+  Pick<
+    AgentProfile,
+    | 'name'
+    | 'title'
+    | 'department'
+    | 'role'
+    | 'systemPrompt'
+    | 'model'
+    | 'effort'
+    | 'maxDailyRuns'
+    | 'accentColor'
+    | 'shirtColor'
+    | 'hairColor'
+    | 'skinTone'
+  >
+>;
 
 interface CompanyState {
   connectionMode: ConnectionMode;
@@ -218,10 +245,10 @@ interface CompanyState {
 
   // Company mutations
   updateSettings: (patch: Partial<CompanySettings>) => Promise<void>;
-  updateAgent: (
-    agentId: string,
-    patch: Partial<Pick<AgentProfile, 'model' | 'effort' | 'systemPrompt' | 'maxDailyRuns'>>
-  ) => Promise<void>;
+  updateAgent: (agentId: string, patch: AgentEdit) => Promise<void>;
+  hireEmployee: (spec: EmployeeSpec) => Promise<void>;
+  removeEmployee: (agentId: string) => Promise<void>;
+  rebuildCompany: (input: { companyName: string; mission: string; employees: EmployeeSpec[] }) => Promise<void>;
   createTask: (input: {
     title: string;
     description: string;
@@ -466,7 +493,7 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
         case 'question_created':
           set((s) => ({
             questions: [msg.payload, ...s.questions.filter((q) => q.id !== msg.payload.id)],
-            toast: `New question from ${msg.payload.agentId.toUpperCase()} — click their ? badge!`,
+            toast: `${s.agents.find((a) => a.id === msg.payload.agentId)?.name ?? 'Someone'} has a question for you`,
           }));
           break;
         case 'question_answered':
@@ -566,7 +593,7 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
     arrivedDelivery: null,
     activeFolder: null,
 
-    selectedAgentId: 'pm',
+    selectedAgentId: null,
     followSelected: false,
     activeTab: 'board',
     panelOpen: typeof window !== 'undefined' ? window.innerWidth >= 1120 : true,
@@ -903,7 +930,7 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
               set((s) => ({
                 agents: s.agents.map((a) =>
                   a.id === agent.id
-                    ? { ...a, visualState: 'IDLE', targetZone: ROLE_TO_DESK[a.role], statusDetail: 'Ready for next task' }
+                    ? { ...a, visualState: 'IDLE', targetZone: deskZone(a.id), statusDetail: 'Ready for next task' }
                     : a
                 ),
               }));
@@ -1132,6 +1159,87 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
       }));
     },
 
+    hireEmployee: async (spec) => {
+      const err = validateEmployeeSpec(spec);
+      if (err) throw new Error(err);
+      if (get().connectionMode !== 'bridge') {
+        const { agents, availableModels } = get();
+        if (agents.length >= MAX_EMPLOYEES) throw new Error(`The office has room for ${MAX_EMPLOYEES} people.`);
+        const lead = getLeadAgent(agents);
+        const defaults = normalizeAgentModelAndEffort(
+          availableModels,
+          lead?.model ?? availableModels[0]?.id ?? '',
+          lead?.effort ?? 'medium'
+        );
+        const hire = buildAgentFromSpec({ ...spec, id: undefined }, agents.length, new Set(agents.map((a) => a.id)), defaults);
+        set({ agents: [...agents, hire], toast: `${hire.name} joined the team` });
+        return;
+      }
+      await bridgeFetch('/api/agents', { method: 'POST', body: JSON.stringify(spec) });
+      set({ toast: `${spec.name} joined the team` });
+    },
+
+    removeEmployee: async (agentId) => {
+      const gone = get().agents.find((a) => a.id === agentId);
+      if (get().connectionMode !== 'bridge') {
+        const rest = get().agents.filter((a) => a.id !== agentId);
+        if (rest.length === 0) throw new Error('A company needs at least one employee.');
+        const leadId = getLeadAgent(rest)?.id ?? null;
+        set((s) => ({
+          agents: rest,
+          tasks: s.tasks.map((t) => (t.assigneeId === agentId && t.status !== 'done' ? { ...t, assigneeId: leadId } : t)),
+          selectedAgentId: s.selectedAgentId === agentId ? null : s.selectedAgentId,
+          toast: gone ? `${gone.name} left the team` : null,
+        }));
+        return;
+      }
+      await bridgeFetch(`/api/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' });
+      set((s) => ({
+        selectedAgentId: s.selectedAgentId === agentId ? null : s.selectedAgentId,
+        toast: gone ? `${gone.name} left the team` : null,
+      }));
+    },
+
+    rebuildCompany: async (input) => {
+      for (const spec of input.employees) {
+        const err = validateEmployeeSpec(spec);
+        if (err) throw new Error(err);
+      }
+      if (input.employees.length === 0) throw new Error('Add at least one employee.');
+      if (input.employees.length > MAX_EMPLOYEES) throw new Error(`The office has room for ${MAX_EMPLOYEES} people.`);
+      if (get().connectionMode !== 'bridge') {
+        const { agents, availableModels } = get();
+        const lead = getLeadAgent(agents);
+        const defaults = normalizeAgentModelAndEffort(
+          availableModels,
+          lead?.model ?? availableModels[0]?.id ?? '',
+          lead?.effort ?? 'medium'
+        );
+        const next = planTeam(agents, input.employees, defaults).map((a) => ({ ...a, lastActiveAt: new Date().toISOString() }));
+        const ids = new Set(next.map((a) => a.id));
+        const leadId = getLeadAgent(next)?.id ?? null;
+        set((s) => ({
+          agents: next,
+          tasks: s.tasks.map((t) =>
+            t.assigneeId && !ids.has(t.assigneeId) && t.status !== 'done' ? { ...t, assigneeId: leadId } : t
+          ),
+          settings: s.settings
+            ? {
+                ...s.settings,
+                companyName: input.companyName.trim() || s.settings.companyName,
+                mission: input.mission.trim() || s.settings.mission,
+              }
+            : s.settings,
+          selectedAgentId: s.selectedAgentId && ids.has(s.selectedAgentId) ? s.selectedAgentId : null,
+          toast: 'Company updated',
+        }));
+        return;
+      }
+      const snap = await bridgeFetch<CompanySnapshot>('/api/company', { method: 'PUT', body: JSON.stringify(input) });
+      applySnapshot(snap);
+      set({ toast: 'Company updated' });
+    },
+
     createTask: async (input) => {
       if (get().connectionMode !== 'bridge') {
         const now = new Date().toISOString();
@@ -1209,7 +1317,7 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
             set((s) => ({
               agents: s.agents.map((a) =>
                 a.id === agent.id
-                  ? { ...a, visualState: 'IDLE', targetZone: ROLE_TO_DESK[a.role], statusDetail: 'Got CEO guidance' }
+                  ? { ...a, visualState: 'IDLE', targetZone: deskZone(a.id), statusDetail: 'Got CEO guidance' }
                   : a
               ),
             }));
@@ -1226,17 +1334,17 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
 
     triggerStandup: async () => {
       if (get().connectionMode !== 'bridge') {
-        set({ toast: 'Daily Standup started — team gathering in the Meeting Room!' });
-        void runSandboxStandup(makeSandboxCallbacks());
+        set({ toast: 'Team meeting started' });
+        void runSandboxStandup(makeSandboxCallbacks(), get().settings?.mission ?? '');
         return;
       }
       await bridgeFetch('/api/rituals/standup', { method: 'POST' });
-      set({ toast: 'Daily Standup started — team gathering in the Meeting Room!' });
+      set({ toast: 'Team meeting started' });
     },
 
     triggerHeartbeat: async (agentId) => {
       if (get().connectionMode !== 'bridge') {
-        const target = agentId ?? 'pm';
+        const target = agentId ?? getLeadAgent(get().agents)?.id;
         const agent = get().agents.find((a) => a.id === target);
         if (agent) {
           void runSandboxChat(
@@ -1257,12 +1365,12 @@ export const useCompanyStore = create<CompanyState>((set, get) => {
 
     triggerShowcase: async () => {
       if (get().connectionMode !== 'bridge') {
-        set({ toast: 'Playing 3D Office Showcase — watch Liam deliver a 3D folder to your desk!' });
+        set({ toast: 'Showcase running — watch the team move around the office' });
         void runSandboxShowcase(makeSandboxCallbacks());
         return;
       }
       await bridgeFetch('/api/rituals/showcase', { method: 'POST' });
-      set({ toast: 'Playing 3D Office Showcase — watch Liam deliver a 3D folder to your desk!' });
+      set({ toast: 'Showcase running — watch the team move around the office' });
     },
   };
 });

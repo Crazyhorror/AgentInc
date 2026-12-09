@@ -3,8 +3,9 @@ import react from '@vitejs/plugin-react';
 
 import { cloudflare } from "@cloudflare/vite-plugin";
 
-export default defineConfig({
-  plugins: [react(), cloudflare()],
+// `--mode desktop` builds a plain dist/ for the local server and desktop app (no Workers bundle).
+export default defineConfig(({ mode }) => ({
+  plugins: mode === 'desktop' ? [react()] : [react(), cloudflare()],
   server: {
     port: 5173,
     proxy: {
@@ -21,4 +22,4 @@ export default defineConfig({
   build: {
     target: 'esnext',
   },
-});
+}));

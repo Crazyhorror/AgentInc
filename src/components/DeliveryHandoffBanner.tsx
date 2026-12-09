@@ -70,8 +70,8 @@ export function DeliveryHandoffBanner({
             type="button"
             className="studio-icon-btn"
             onClick={onLeaveOnDesk}
-            aria-label="Leave folder on CEO desk for later"
-            title="Leave on CEO Desk"
+            aria-label="Leave it on your desk for later"
+            title="Leave on your desk for later"
           >
             <X size={15} />
           </button>

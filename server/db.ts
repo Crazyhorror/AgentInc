@@ -16,17 +16,14 @@ import type {
   WorkDelivery,
 } from '../shared/types.js';
 import { extractEffortFromModelId } from '../shared/models.js';
+import { buildAgentFromSpec, COMPANY_TEMPLATES, isWorkStyle } from '../shared/company.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+// The desktop app points these at per-user folders; dev keeps them in the repo.
+const DATA_DIR = path.resolve(process.env.AGENTINC_DATA_DIR ?? path.join(process.cwd(), 'data'));
 const DB_PATH = path.join(DATA_DIR, 'agentinc.sqlite');
-export const DEFAULT_WORKSPACE_DIR = path.resolve(process.cwd(), 'company-workspace');
-
-export const ROLE_TO_DESK: Record<AgentRole, OfficeZone> = {
-  pm: 'desk_pm',
-  engineer: 'desk_engineer',
-  designer: 'desk_designer',
-  qa: 'desk_qa',
-};
+export const DEFAULT_WORKSPACE_DIR = path.resolve(
+  process.env.AGENTINC_WORKSPACE_DIR ?? path.join(process.cwd(), 'company-workspace')
+);
 
 const DEFAULT_SETTINGS: CompanySettings = {
   companyName: 'AgentInc',
@@ -41,105 +38,6 @@ const DEFAULT_SETTINGS: CompanySettings = {
   workspacePath: DEFAULT_WORKSPACE_DIR,
   workspaceConfigured: false,
 };
-
-const INITIAL_AGENTS: Omit<AgentProfile, 'lastActiveAt'>[] = [
-  {
-    id: 'pm',
-    name: 'Maya Chen',
-    title: 'Product Manager',
-    role: 'pm',
-    accentColor: '#a78bfa',
-    shirtColor: '#6d28d9',
-    hairColor: '#1f1a24',
-    skinTone: '#f2c6a0',
-    model: 'gemini-4-neon-medium',
-    effort: 'medium',
-    systemPrompt:
-      'You are Maya Chen, Product Manager at AgentInc. You own product roadmap, user stories, prioritization, daily standups, and unblocking the team. Create clear specs inside docs/ and delegate well-scoped tasks to Engineer (Liam), Designer (Sofia), and QA (Noah). Ask the CEO crisp questions whenever product direction or scope is ambiguous.',
-    conversationId: null,
-    visualState: 'IDLE',
-    targetZone: 'desk_pm',
-    currentTaskId: null,
-    statusDetail: 'Reviewing product roadmap',
-    activeTool: null,
-    collaboratingWith: null,
-    dailyRuns: 0,
-    maxDailyRuns: 30,
-    totalTokens: 0,
-  },
-  {
-    id: 'engineer',
-    name: 'Liam Brooks',
-    title: 'Software Engineer',
-    role: 'engineer',
-    accentColor: '#38bdf8',
-    shirtColor: '#0284c7',
-    hairColor: '#3f2a1d',
-    skinTone: '#e8bc99',
-    model: 'gemini-4-neon-high',
-    effort: 'high',
-    systemPrompt:
-      'You are Liam Brooks, Staff Software Engineer at AgentInc. You design architecture, write clean, maintainable TypeScript/HTML/CSS/Python code inside the company workspace, fix bugs, and hand off finished builds to QA (Noah) for verification. Ask the CEO if an architectural trade-off requires a product decision.',
-    conversationId: null,
-    visualState: 'IDLE',
-    targetZone: 'desk_engineer',
-    currentTaskId: null,
-    statusDetail: 'Ready to ship code',
-    activeTool: null,
-    collaboratingWith: null,
-    dailyRuns: 0,
-    maxDailyRuns: 30,
-    totalTokens: 0,
-  },
-  {
-    id: 'designer',
-    name: 'Sofia Rossi',
-    title: 'Product Designer',
-    role: 'designer',
-    accentColor: '#fb7185',
-    shirtColor: '#e11d48',
-    hairColor: '#5b2c1a',
-    skinTone: '#f5cfb2',
-    model: 'gemini-4-neon-medium',
-    effort: 'medium',
-    systemPrompt:
-      'You are Sofia Rossi, Lead Product Designer at AgentInc. You craft UI/UX specs, color palettes, typography tokens, wireframes (Markdown/SVG/HTML prototypes in design/), and visual polish reviews. Coordinate closely with PM (Maya) and Engineer (Liam). Ask the CEO when brand aesthetic choices need approval.',
-    conversationId: null,
-    visualState: 'IDLE',
-    targetZone: 'desk_designer',
-    currentTaskId: null,
-    statusDetail: 'Sketching UI concepts',
-    activeTool: null,
-    collaboratingWith: null,
-    dailyRuns: 0,
-    maxDailyRuns: 30,
-    totalTokens: 0,
-  },
-  {
-    id: 'qa',
-    name: 'Noah Kim',
-    title: 'QA Engineer',
-    role: 'qa',
-    accentColor: '#34d399',
-    shirtColor: '#059669',
-    hairColor: '#17171d',
-    skinTone: '#efc49e',
-    model: 'gemini-4-carbon-medium',
-    effort: 'medium',
-    systemPrompt:
-      'You are Noah Kim, QA & Reliability Engineer at AgentInc. You write test plans, edge-case checklists, automated checks, and bug reports inside qa/. You verify deliverables created by Engineer (Liam) and Designer (Sofia) and proactively propose bugfix tasks when you spot regressions.',
-    conversationId: null,
-    visualState: 'IDLE',
-    targetZone: 'desk_qa',
-    currentTaskId: null,
-    statusDetail: 'Monitoring quality metrics',
-    activeTool: null,
-    collaboratingWith: null,
-    dailyRuns: 0,
-    maxDailyRuns: 30,
-    totalTokens: 0,
-  },
-];
 
 export class CompanyStore {
   private db: DatabaseSync;
@@ -247,6 +145,13 @@ export class CompanyStore {
         opened INTEGER NOT NULL DEFAULT 0
       );
     `);
+
+    const agentCols = this.db.prepare('PRAGMA table_info(agents)').all() as Array<{ name: string }>;
+    if (!agentCols.some((c) => c.name === 'department')) {
+      this.db.exec(`ALTER TABLE agents ADD COLUMN department TEXT NOT NULL DEFAULT ''`);
+    }
+    // Pre-custom-company builds stored fixed role desks ("desk_pm"); desks are now per employee.
+    this.db.exec(`UPDATE agents SET target_zone = 'desk:' || id WHERE target_zone IN ('desk_pm', 'desk_engineer', 'desk_designer', 'desk_qa')`);
   }
 
   private seedDefaults() {
@@ -260,40 +165,12 @@ export class CompanyStore {
 
     const agentCount = this.db.prepare('SELECT COUNT(*) as c FROM agents').get() as { c: number };
     if (agentCount.c === 0) {
-      const insert = this.db.prepare(`
-        INSERT INTO agents (
-          id, name, title, role, accent_color, shirt_color, hair_color, skin_tone,
-          model, effort, system_prompt, conversation_id, visual_state, target_zone,
-          current_task_id, status_detail, active_tool, collaborating_with,
-          daily_runs, max_daily_runs, total_tokens, last_active_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const a of INITIAL_AGENTS) {
-        insert.run(
-          a.id,
-          a.name,
-          a.title,
-          a.role,
-          a.accentColor,
-          a.shirtColor,
-          a.hairColor,
-          a.skinTone,
-          a.model,
-          a.effort,
-          a.systemPrompt,
-          a.conversationId,
-          a.visualState,
-          a.targetZone,
-          a.currentTaskId,
-          a.statusDetail,
-          a.activeTool,
-          a.collaboratingWith,
-          a.dailyRuns,
-          a.maxDailyRuns,
-          a.totalTokens,
-          null
-        );
-      }
+      const taken = new Set<string>();
+      COMPANY_TEMPLATES[0].employees.forEach((spec, i) =>
+        this.insertAgent(
+          buildAgentFromSpec(spec, i, taken, { model: DEFAULT_SETTINGS.defaultModel, effort: 'medium' })
+        )
+      );
     } else {
       // Reset transient working states on clean server boot so nobody stays stuck mid-run
       this.db.exec(`
@@ -411,7 +288,8 @@ export class CompanyStore {
       id: String(row.id),
       name: String(row.name),
       title: String(row.title),
-      role: row.role as AgentRole,
+      department: String(row.department ?? ''),
+      role: isWorkStyle(row.role) ? (row.role as AgentRole) : 'pm',
       accentColor: String(row.accent_color),
       shirtColor: String(row.shirt_color),
       hairColor: String(row.hair_color),
@@ -450,7 +328,8 @@ export class CompanyStore {
     this.db
       .prepare(`
         UPDATE agents SET
-          name = ?, title = ?, model = ?, effort = ?, system_prompt = ?,
+          name = ?, title = ?, department = ?, role = ?, accent_color = ?, shirt_color = ?,
+          hair_color = ?, skin_tone = ?, model = ?, effort = ?, system_prompt = ?,
           conversation_id = ?, visual_state = ?, target_zone = ?,
           current_task_id = ?, status_detail = ?, active_tool = ?,
           collaborating_with = ?, daily_runs = ?, max_daily_runs = ?,
@@ -460,6 +339,12 @@ export class CompanyStore {
       .run(
         next.name,
         next.title,
+        next.department,
+        next.role,
+        next.accentColor,
+        next.shirtColor,
+        next.hairColor,
+        next.skinTone,
         next.model,
         next.effort,
         next.systemPrompt,
@@ -477,6 +362,56 @@ export class CompanyStore {
         id
       );
     return next;
+  }
+
+  insertAgent(a: AgentProfile): AgentProfile {
+    this.db
+      .prepare(`
+        INSERT INTO agents (
+          id, name, title, department, role, accent_color, shirt_color, hair_color, skin_tone,
+          model, effort, system_prompt, conversation_id, visual_state, target_zone,
+          current_task_id, status_detail, active_tool, collaborating_with,
+          daily_runs, max_daily_runs, total_tokens, last_active_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        a.id,
+        a.name,
+        a.title,
+        a.department,
+        a.role,
+        a.accentColor,
+        a.shirtColor,
+        a.hairColor,
+        a.skinTone,
+        a.model,
+        a.effort,
+        a.systemPrompt,
+        a.conversationId,
+        a.visualState,
+        a.targetZone,
+        a.currentTaskId,
+        a.statusDetail,
+        a.activeTool,
+        a.collaboratingWith,
+        a.dailyRuns,
+        a.maxDailyRuns,
+        a.totalTokens,
+        a.lastActiveAt
+      );
+    return a;
+  }
+
+  deleteAgent(id: string): boolean {
+    return Number(this.db.prepare('DELETE FROM agents WHERE id = ?').run(id).changes) > 0;
+  }
+
+  /** Hand every open task owned by a departing employee to someone else (or leave it unassigned). */
+  reassignOpenTasks(fromId: string, toId: string | null) {
+    this.db
+      .prepare(`UPDATE tasks SET assignee_id = ?, status = CASE WHEN ? IS NULL THEN 'backlog' ELSE 'assigned' END
+                WHERE assignee_id = ? AND status != 'done'`)
+      .run(toId, toId, fromId);
   }
 
   private mapTask(row: Record<string, unknown>): TaskItem {

@@ -5,7 +5,6 @@ import type {
   ActivityEvent,
   AgentProfile,
   AgentQuestion,
-  AgentRole,
   CompanyMessage,
   CompanySettings,
   CompanySnapshot,
@@ -21,7 +20,20 @@ import type {
 } from '../shared/types.js';
 import { classifyFile } from '../shared/fileTypes.js';
 import { normalizeAgentModelAndEffort } from '../shared/models.js';
-import { CompanyStore, DEFAULT_WORKSPACE_DIR, ROLE_TO_DESK } from './db.js';
+import { CompanyStore, DEFAULT_WORKSPACE_DIR } from './db.js';
+import {
+  buildAgentFromSpec,
+  describeRoster,
+  deskZone,
+  findByStyle,
+  getLeadAgent,
+  isWorkStyle,
+  planTeam,
+  MAX_EMPLOYEES,
+  validateEmployeeSpec,
+  WORK_STYLES,
+  type EmployeeSpec,
+} from '../shared/company.js';
 import { checkAgyAvailable, FALLBACK_MODELS, listAgyModels, runAgyTurn } from './agyRunner.js';
 import { checkClaudeAvailable, CLAUDE_MODELS, runClaudeTurn } from './claudeRunner.js';
 import { runDemoTurn, type RunnerCallbacks, type StructuredTurnResult } from './demoRunner.js';
@@ -350,7 +362,7 @@ export class CompanyOrchestrator {
         targetZone: 'ceo_desk',
         statusDetail: 'Deliverable handed over to CEO!',
       });
-      const nextZone: OfficeZone = Math.random() < 0.35 ? 'coffee_lounge' : ROLE_TO_DESK[agent.role];
+      const nextZone: OfficeZone = Math.random() < 0.35 ? 'coffee_lounge' : deskZone(agent.id);
       setTimeout(() => {
         if (this.busyAgents.has(agent.id)) return;
         const curr = this.store.getAgent(agent.id);
@@ -402,28 +414,158 @@ export class CompanyOrchestrator {
     return updated;
   }
 
-  updateAgentConfig(
-    agentId: string,
-    patch: Partial<Pick<AgentProfile, 'model' | 'effort' | 'systemPrompt' | 'maxDailyRuns'>>
-  ): AgentProfile | null {
+  /** Edits an employee. Only profile/config fields are accepted; runtime state stays server-owned. */
+  updateAgentConfig(agentId: string, raw: Record<string, unknown>): AgentProfile | null {
     const existing = this.store.getAgent(agentId);
     if (!existing) return null;
-    const normalizedPatch: Partial<AgentProfile> = { ...patch };
-    if (patch.model !== undefined || patch.effort !== undefined) {
+    const patch: Partial<AgentProfile> = {};
+    const text = (key: string, max: number) => {
+      const v = raw[key];
+      if (v === undefined) return undefined;
+      if (typeof v !== 'string' || v.length > max) throw new Error(`Invalid ${key}`);
+      return v.trim();
+    };
+    const name = text('name', 60);
+    if (name !== undefined) {
+      if (!name) throw new Error('Name cannot be empty');
+      patch.name = name;
+    }
+    const title = text('title', 80);
+    if (title !== undefined) patch.title = title || WORK_STYLES[existing.role].label;
+    const department = text('department', 60);
+    if (department !== undefined) patch.department = department;
+    const systemPrompt = text('systemPrompt', 4000);
+    if (systemPrompt !== undefined) patch.systemPrompt = systemPrompt;
+    for (const key of ['accentColor', 'shirtColor', 'hairColor', 'skinTone'] as const) {
+      const v = raw[key];
+      if (v === undefined) continue;
+      if (typeof v !== 'string' || !/^#[0-9a-f]{6}$/i.test(v)) throw new Error(`Invalid ${key}`);
+      patch[key] = v;
+    }
+    if (raw.role !== undefined) {
+      if (!isWorkStyle(raw.role)) throw new Error('Invalid work style');
+      patch.role = raw.role;
+    }
+    if (raw.maxDailyRuns !== undefined) {
+      const n = Number(raw.maxDailyRuns);
+      if (!Number.isInteger(n) || n < 1 || n > 500) throw new Error('Daily run limit must be 1–500');
+      patch.maxDailyRuns = n;
+    }
+    if (raw.model !== undefined || raw.effort !== undefined) {
       const synced = normalizeAgentModelAndEffort(
         this.availableModels,
-        patch.model ?? existing.model,
-        patch.effort ?? existing.effort,
-        patch.effort !== undefined && patch.model === undefined
+        typeof raw.model === 'string' ? raw.model : existing.model,
+        (typeof raw.effort === 'string' ? raw.effort : existing.effort) as AgentProfile['effort'],
+        raw.effort !== undefined && raw.model === undefined
       );
-      normalizedPatch.model = synced.model;
-      normalizedPatch.effort = synced.effort;
+      patch.model = synced.model;
+      patch.effort = synced.effort;
     }
-    const updated = this.store.updateAgent(agentId, normalizedPatch);
+    const updated = this.store.updateAgent(agentId, patch);
     if (updated) {
       this.broadcast({ type: 'agent_updated', payload: updated });
     }
     return updated;
+  }
+
+  private defaultsForNewHire() {
+    const lead = getLeadAgent(this.store.getAgents());
+    const fallback = this.availableModels[0]?.id ?? this.store.getSettings().defaultModel;
+    return normalizeAgentModelAndEffort(this.availableModels, lead?.model ?? fallback, lead?.effort ?? 'medium');
+  }
+
+  hireEmployee(spec: EmployeeSpec): AgentProfile {
+    const err = validateEmployeeSpec(spec);
+    if (err) throw new Error(err);
+    const agents = this.store.getAgents();
+    if (agents.length >= MAX_EMPLOYEES) {
+      throw new Error(`The office has room for ${MAX_EMPLOYEES} people. Remove someone first.`);
+    }
+    const agent = buildAgentFromSpec(
+      { ...spec, id: undefined },
+      agents.length,
+      new Set(agents.map((a) => a.id)),
+      this.defaultsForNewHire()
+    );
+    this.store.insertAgent(agent);
+    this.broadcast({ type: 'snapshot', payload: this.getSnapshot() });
+    this.emitActivity({ agentId: agent.id, kind: 'state', summary: `${agent.name} joined as ${agent.title}` });
+    return agent;
+  }
+
+  removeEmployee(agentId: string) {
+    const agents = this.store.getAgents();
+    const agent = agents.find((a) => a.id === agentId);
+    if (!agent) throw new Error('Employee not found');
+    if (agents.length <= 1) throw new Error('A company needs at least one employee.');
+    if (this.busyAgents.has(agentId)) {
+      throw new Error(`${agent.name} is in the middle of something. Try again when they finish.`);
+    }
+    this.store.deleteAgent(agentId);
+    const lead = getLeadAgent(this.store.getAgents());
+    this.store.reassignOpenTasks(agentId, lead?.id ?? null);
+    this.broadcast({ type: 'snapshot', payload: this.getSnapshot() });
+    this.emitActivity({ agentId: null, kind: 'state', summary: `${agent.name} left the company` });
+  }
+
+  /** Replaces the whole team (and optionally the company name/mission). Open tasks go to the new lead. */
+  rebuildCompany(input: { companyName?: unknown; mission?: unknown; employees?: unknown }) {
+    const employees = input.employees;
+    if (!Array.isArray(employees) || employees.length === 0) {
+      throw new Error('Add at least one employee.');
+    }
+    if (employees.length > MAX_EMPLOYEES) {
+      throw new Error(`The office has room for ${MAX_EMPLOYEES} people.`);
+    }
+    for (const spec of employees) {
+      const err = validateEmployeeSpec(spec);
+      if (err) throw new Error(err);
+    }
+    if (this.busyAgents.size > 0) {
+      throw new Error('Wait for everyone to finish their current work before reorganising the company.');
+    }
+    const specs = employees as EmployeeSpec[];
+    const settingsPatch: Partial<CompanySettings> = {};
+    if (typeof input.companyName === 'string' && input.companyName.trim()) {
+      settingsPatch.companyName = input.companyName.trim().slice(0, 80);
+    }
+    if (typeof input.mission === 'string' && input.mission.trim()) {
+      settingsPatch.mission = input.mission.trim().slice(0, 2000);
+    }
+
+    const before = this.store.getAgents();
+    const next = planTeam(before, specs, this.defaultsForNewHire());
+
+    for (const a of before) this.store.deleteAgent(a.id);
+    for (const a of next) this.store.insertAgent(a);
+    const lead = getLeadAgent(next);
+    for (const a of before) {
+      if (!next.some((n) => n.id === a.id)) this.store.reassignOpenTasks(a.id, lead?.id ?? null);
+    }
+    if (Object.keys(settingsPatch).length > 0) this.store.saveSettings(settingsPatch);
+    this.broadcast({ type: 'snapshot', payload: this.getSnapshot() });
+    this.emitActivity({ agentId: null, kind: 'state', summary: `Company reorganised: ${next.length} employees` });
+  }
+
+  isAgentBusy(agentId: string): boolean {
+    return this.busyAgents.has(agentId);
+  }
+
+  private leadId(): string | null {
+    return getLeadAgent(this.store.getAgents())?.id ?? null;
+  }
+
+  /** Map a model-supplied teammate reference (id, name or work style) onto a real employee id. */
+  private resolveTeammate(ref: string): string | null {
+    const agents = this.store.getAgents();
+    const r = ref.trim().toLowerCase();
+    if (!r) return null;
+    return (
+      agents.find((a) => a.id === r)?.id ??
+      agents.find((a) => a.name.toLowerCase() === r || a.name.split(' ')[0].toLowerCase() === r)?.id ??
+      agents.find((a) => a.role === r)?.id ??
+      null
+    );
   }
 
   createTask(input: {
@@ -440,7 +582,7 @@ export class CompanyOrchestrator {
       title: input.title,
       description: input.description,
       priority: input.priority ?? 'medium',
-      assigneeId: input.assigneeId ?? 'pm',
+      assigneeId: input.assigneeId ?? this.leadId(),
       createdBy: input.createdBy ?? 'ceo',
       status: input.assigneeId ? 'assigned' : 'backlog',
       parentTaskId: input.parentTaskId ?? null,
@@ -463,7 +605,8 @@ export class CompanyOrchestrator {
   async executeTask(taskId: string, extraInstruction?: string) {
     const task = this.store.getTask(taskId);
     if (!task) throw new Error('Task not found');
-    const agentId = task.assigneeId ?? 'pm';
+    const agentId = task.assigneeId ?? this.leadId();
+    if (!agentId) throw new Error('No employees to do this task');
     const agent = this.store.getAgent(agentId);
     if (!agent) throw new Error('Assigned agent not found');
     if (this.busyAgents.has(agentId)) {
@@ -500,7 +643,7 @@ export class CompanyOrchestrator {
       // Phase 2: Walk back to own desk and start THINKING
       this.setAgentState(agentId, {
         visualState: 'THINKING',
-        targetZone: ROLE_TO_DESK[agent.role],
+        targetZone: deskZone(agent.id),
         statusDetail: `Planning: ${task.title}`,
       });
 
@@ -537,7 +680,7 @@ export class CompanyOrchestrator {
     try {
       this.setAgentState(agentId, {
         visualState: 'THINKING',
-        targetZone: ROLE_TO_DESK[agent.role],
+        targetZone: deskZone(agent.id),
         statusDetail: 'Responding to CEO message',
         activeTool: null,
       });
@@ -547,6 +690,7 @@ export class CompanyOrchestrator {
         agent,
         task: null,
         prompt,
+        replyToCeo: true,
       });
     } finally {
       this.busyAgents.delete(agentId);
@@ -561,7 +705,7 @@ export class CompanyOrchestrator {
     this.emitActivity({
       agentId: q.agentId,
       kind: 'question',
-      summary: `CEO answered ${q.agentId.toUpperCase()}'s question`,
+      summary: `You answered ${this.store.getAgent(q.agentId)?.name ?? 'a former employee'}'s question`,
       detail: answer,
     });
 
@@ -583,7 +727,7 @@ export class CompanyOrchestrator {
     } else if (agent && !this.busyAgents.has(agent.id)) {
       this.setAgentState(agent.id, {
         visualState: 'IDLE',
-        targetZone: ROLE_TO_DESK[agent.role],
+        targetZone: deskZone(agent.id),
         statusDetail: 'Received CEO guidance',
       });
     }
@@ -592,10 +736,10 @@ export class CompanyOrchestrator {
   }
 
   async runDailyStandup() {
-    const pm = this.store.getAgent('pm');
+    const pm = getLeadAgent(this.store.getAgents());
     if (!pm) return;
-    if (this.busyAgents.has('pm')) {
-      throw new Error('Maya (PM) is currently busy.');
+    if (this.busyAgents.has(pm.id)) {
+      throw new Error(`${pm.name} is busy right now.`);
     }
 
     // Gather all idle agents to the Meeting Room for the standup huddle!
@@ -605,19 +749,19 @@ export class CompanyOrchestrator {
         this.setAgentState(a.id, {
           visualState: 'COLLABORATING',
           targetZone: 'meeting_room',
-          statusDetail: 'In Daily Standup huddle',
-          collaboratingWith: 'pm',
+          statusDetail: 'In the team meeting',
+          collaboratingWith: pm.id,
         });
       }
     }
 
     this.emitActivity({
-      agentId: 'pm',
+      agentId: pm.id,
       kind: 'ritual',
-      summary: 'Daily Standup started in the Meeting Room',
+      summary: 'Team meeting started in the meeting area',
     });
 
-    this.busyAgents.add('pm');
+    this.busyAgents.add(pm.id);
     try {
       await sleep(1800);
       const prompt = this.buildStandupPrompt(pm);
@@ -631,10 +775,10 @@ export class CompanyOrchestrator {
 
       // Return non-busy teammates from meeting room cleanly
       for (const a of this.store.getAgents()) {
-        if (a.id !== 'pm' && !this.busyAgents.has(a.id) && a.visualState === 'COLLABORATING') {
+        if (a.id !== pm.id && !this.busyAgents.has(a.id) && a.visualState === 'COLLABORATING') {
           this.setAgentState(a.id, {
             visualState: 'IDLE',
-            targetZone: ROLE_TO_DESK[a.role],
+            targetZone: deskZone(a.id),
             statusDetail: 'Back at desk after standup',
             collaboratingWith: null,
           });
@@ -646,7 +790,7 @@ export class CompanyOrchestrator {
         this.dispatchPendingTasks();
       }
     } finally {
-      this.busyAgents.delete('pm');
+      this.busyAgents.delete(pm.id);
     }
   }
 
@@ -670,7 +814,7 @@ export class CompanyOrchestrator {
     try {
       this.setAgentState(chosen.id, {
         visualState: 'THINKING',
-        targetZone: ROLE_TO_DESK[chosen.role],
+        targetZone: deskZone(chosen.id),
         statusDetail: 'Proactive check-in: scanning for opportunities...',
       });
       this.emitActivity({
@@ -710,27 +854,32 @@ export class CompanyOrchestrator {
     });
 
     try {
+      // Cast the demo from whoever fills each work style (falls back to the lead).
+      const pm = findByStyle(agents, 'pm')!;
+      const eng = findByStyle(agents, 'engineer')!;
+      const des = findByStyle(agents, 'designer')!;
+      const qa = findByStyle(agents, 'qa')!;
       // 1. Maya receives a task and walks to the Kanban Task Board
-      this.setAgentState('pm', {
+      this.setAgentState(pm.id, {
         visualState: 'TASK_RECEIVED',
         targetZone: 'task_board',
         statusDetail: 'Grabbing new sprint ticket!',
       });
       // Liam starts typing furiously at dual monitors
-      this.setAgentState('engineer', {
+      this.setAgentState(eng.id, {
         visualState: 'WORKING',
-        targetZone: 'desk_engineer',
-        statusDetail: 'Coding PulseBoard timer',
+        targetZone: deskZone(eng.id),
+        statusDetail: 'Heads down building',
         activeTool: 'write_file',
       });
       // Sofia walks to CEO desk with a question!
-      this.setAgentState('designer', {
+      this.setAgentState(des.id, {
         visualState: 'HAS_QUESTION',
         targetZone: 'ceo_desk',
-        statusDetail: 'Waiting for CEO palette decision',
+        statusDetail: 'Waiting on a decision from you',
       });
       // Noah grabs coffee in the lounge
-      this.setAgentState('qa', {
+      this.setAgentState(qa.id, {
         visualState: 'IDLE',
         targetZone: 'coffee_lounge',
         statusDetail: 'Grabbing espresso break',
@@ -739,17 +888,17 @@ export class CompanyOrchestrator {
       await sleep(3600);
 
       // 2. Maya & Noah meet at the Meeting Room to collaborate
-      this.setAgentState('pm', {
+      this.setAgentState(pm.id, {
         visualState: 'COLLABORATING',
         targetZone: 'meeting_room',
-        statusDetail: 'Syncing QA plan with Noah',
-        collaboratingWith: 'qa',
+        statusDetail: `Syncing with ${qa.name.split(' ')[0]}`,
+        collaboratingWith: qa.id,
       });
-      this.setAgentState('qa', {
+      this.setAgentState(qa.id, {
         visualState: 'COLLABORATING',
         targetZone: 'meeting_room',
-        statusDetail: 'Reviewing edge cases with Maya',
-        collaboratingWith: 'pm',
+        statusDetail: `Syncing with ${pm.name.split(' ')[0]}`,
+        collaboratingWith: pm.id,
       });
       // Liam finishes and walks over to hand a physical 3D dossier to the CEO!
       const sampleFiles = this.listWorkspaceFiles();
@@ -758,11 +907,11 @@ export class CompanyOrchestrator {
           ? [sampleFiles.find((f) => f.kind === 'website')!.path, ...sampleFiles.filter((f) => f.kind !== 'website').slice(0, 2).map((f) => f.path)]
           : sampleFiles.slice(0, 2).map((f) => f.path);
 
-      const engAgent = this.store.getAgent('engineer');
+      const engAgent = this.store.getAgent(eng.id);
       if (engAgent && showcaseDeliverables.length > 0) {
         const delivery = this.store.createDelivery({
           taskId: null,
-          taskTitle: 'PulseBoard Interactive Build',
+          taskTitle: 'Showcase delivery',
           agentId: engAgent.id,
           agentName: engAgent.name,
           agentTitle: engAgent.title,
@@ -773,40 +922,40 @@ export class CompanyOrchestrator {
         });
         this.broadcast({ type: 'work_delivered', payload: delivery });
       }
-      this.setAgentState('engineer', {
+      this.setAgentState(eng.id, {
         visualState: 'DELIVERING',
         targetZone: 'ceo_desk',
         statusDetail: 'Handing completed dossier to CEO!',
         activeTool: null,
       });
       // Sofia goes back to desk thinking
-      this.setAgentState('designer', {
+      this.setAgentState(des.id, {
         visualState: 'THINKING',
-        targetZone: 'desk_designer',
-        statusDetail: 'Refining design tokens...',
+        targetZone: deskZone(des.id),
+        statusDetail: 'Refining the details...',
       });
 
       await sleep(4200);
 
       // 3. Everyone celebrates or settles back to desks / lounge
-      this.setAgentState('designer', {
+      this.setAgentState(des.id, {
         visualState: 'TASK_FINISHED',
-        targetZone: 'desk_designer',
-        statusDetail: 'Design system complete!',
+        targetZone: deskZone(des.id),
+        statusDetail: 'Finished!',
       });
-      this.setAgentState('pm', {
+      this.setAgentState(pm.id, {
         visualState: 'IDLE',
-        targetZone: 'desk_pm',
-        statusDetail: 'Reviewing product roadmap',
+        targetZone: deskZone(pm.id),
+        statusDetail: 'Reviewing the plan',
         collaboratingWith: null,
       });
-      this.setAgentState('qa', {
+      this.setAgentState(qa.id, {
         visualState: 'WORKING',
-        targetZone: 'desk_qa',
-        statusDetail: 'Running automated test suite',
+        targetZone: deskZone(qa.id),
+        statusDetail: 'Checking the latest work',
         activeTool: 'run_command',
       });
-      this.setAgentState('engineer', {
+      this.setAgentState(eng.id, {
         visualState: 'IDLE',
         targetZone: 'coffee_lounge',
         statusDetail: 'Celebrating with coffee',
@@ -818,7 +967,7 @@ export class CompanyOrchestrator {
       for (const a of agents) {
         this.setAgentState(a.id, {
           visualState: 'IDLE',
-          targetZone: ROLE_TO_DESK[a.role],
+          targetZone: deskZone(a.id),
           statusDetail: 'Ready for next task',
           activeTool: null,
           collaboratingWith: null,
@@ -871,10 +1020,12 @@ export class CompanyOrchestrator {
     isStandup?: boolean;
     isHeartbeat?: boolean;
     stayInMeetingRoom?: boolean;
+    /** Direct chat: the reply goes back to the CEO as a DM, not to the team channel. */
+    replyToCeo?: boolean;
   }) {
-    const { agent, task, prompt, isResume, ceoAnswer, isStandup, isHeartbeat, stayInMeetingRoom } = params;
+    const { agent, task, prompt, isResume, ceoAnswer, isStandup, isHeartbeat, stayInMeetingRoom, replyToCeo } = params;
     const settings = this.store.getSettings();
-    const deskZone = stayInMeetingRoom ? 'meeting_room' : ROLE_TO_DESK[agent.role];
+    const workZone: OfficeZone = stayInMeetingRoom ? 'meeting_room' : deskZone(agent.id);
 
     const callbacks: RunnerCallbacks = {
       onConversationId: (convId) => {
@@ -883,7 +1034,7 @@ export class CompanyOrchestrator {
       onThought: (text) => {
         this.setAgentState(agent.id, {
           visualState: stayInMeetingRoom ? 'COLLABORATING' : 'THINKING',
-          targetZone: deskZone,
+          targetZone: workZone,
           statusDetail: text.slice(0, 72),
           activeTool: null,
         });
@@ -895,7 +1046,7 @@ export class CompanyOrchestrator {
       onTool: (toolName, detail) => {
         this.setAgentState(agent.id, {
           visualState: 'WORKING',
-          targetZone: deskZone,
+          targetZone: workZone,
           statusDetail: detail ? `${toolName}: ${detail}` : `Using ${toolName}`,
           activeTool: toolName,
         });
@@ -919,7 +1070,7 @@ export class CompanyOrchestrator {
       onDelta: (text) => {
         this.setAgentState(agent.id, {
           visualState: stayInMeetingRoom ? 'COLLABORATING' : 'WORKING',
-          targetZone: deskZone,
+          targetZone: workZone,
         });
         this.broadcast({
           type: 'agent_stream',
@@ -958,6 +1109,8 @@ export class CompanyOrchestrator {
               ceoAnswer,
               isStandup,
               isHeartbeat,
+              team: this.store.getAgents(),
+              mission: settings.mission,
               callbacks,
             });
 
@@ -978,12 +1131,12 @@ export class CompanyOrchestrator {
         },
       });
 
-      await this.applyStructuredOutcome(agent, task, result.structured);
+      await this.applyStructuredOutcome(agent, task, result.structured, Boolean(replyToCeo));
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       this.setAgentState(agent.id, {
         visualState: 'ERROR',
-        targetZone: ROLE_TO_DESK[agent.role],
+        targetZone: deskZone(agent.id),
         statusDetail: `Error: ${errMsg.slice(0, 70)}`,
         activeTool: null,
       });
@@ -1007,23 +1160,25 @@ export class CompanyOrchestrator {
   private async applyStructuredOutcome(
     agent: AgentProfile,
     task: TaskItem | null,
-    outcome: StructuredTurnResult
+    outcome: StructuredTurnResult,
+    replyToCeo = false
   ) {
     const settings = this.store.getSettings();
 
     // 1. Post team messages and trigger brief collaborating walk if directed at a coworker
-    let collabPartner: AgentRole | null = null;
+    let collabPartner: string | null = null;
     for (const msg of outcome.messages) {
+      const toId = msg.to_id === 'all' ? null : this.resolveTeammate(msg.to_id);
       const created = this.store.createMessage({
         fromId: agent.id,
         fromName: agent.name,
-        toId: msg.to_role === 'all' ? null : msg.to_role,
-        channel: msg.to_role === 'all' ? 'general' : 'dm',
+        toId,
+        channel: toId ? 'dm' : 'general',
         content: msg.content,
       });
       this.broadcast({ type: 'message_created', payload: created });
-      if (msg.to_role !== 'all' && msg.to_role !== agent.role) {
-        collabPartner = msg.to_role;
+      if (toId && toId !== agent.id) {
+        collabPartner = toId;
       }
     }
 
@@ -1035,7 +1190,7 @@ export class CompanyOrchestrator {
           title: pt.title,
           description: pt.description,
           priority: pt.priority,
-          assigneeId: pt.assignee_role,
+          assigneeId: this.resolveTeammate(pt.assignee_id) ?? this.leadId() ?? agent.id,
           createdBy: agent.id,
           status: 'assigned',
           parentTaskId: task?.id ?? null,
@@ -1045,7 +1200,7 @@ export class CompanyOrchestrator {
         this.emitActivity({
           agentId: agent.id,
           kind: 'task',
-          summary: `${agent.name} proactively created "${created.title}" for ${pt.assignee_role.toUpperCase()}`,
+          summary: `${agent.name} added "${created.title}" for ${this.store.getAgent(created.assigneeId ?? '')?.name ?? 'the team'}`,
         });
       }
     }
@@ -1096,24 +1251,24 @@ export class CompanyOrchestrator {
       this.broadcast({ type: 'task_updated', payload: doneTask });
     }
 
-    // Post summary to #general if it was a direct chat or standup without explicit messages
-    if (outcome.messages.length === 0 && outcome.summary && outcome.status !== 'no_op') {
+    // Direct chats always answer the CEO; other turns post their summary to the team if they said nothing else.
+    if (outcome.summary && (replyToCeo || (outcome.messages.length === 0 && outcome.status !== 'no_op'))) {
       const created = this.store.createMessage({
         fromId: agent.id,
         fromName: agent.name,
-        toId: null,
-        channel: 'general',
+        toId: replyToCeo ? 'ceo' : null,
+        channel: replyToCeo ? 'dm' : 'general',
         content: outcome.summary,
       });
       this.broadcast({ type: 'message_created', payload: created });
     }
 
     if (collabPartner && !this.busyAgents.has(collabPartner)) {
-      const partnerZone: OfficeZone = ROLE_TO_DESK[collabPartner];
+      const partnerZone: OfficeZone = deskZone(collabPartner);
       this.setAgentState(agent.id, {
         visualState: 'COLLABORATING',
         targetZone: partnerZone,
-        statusDetail: `Handing off update to ${collabPartner.toUpperCase()}`,
+        statusDetail: `Handing off to ${this.store.getAgent(collabPartner)?.name.split(' ')[0] ?? 'a teammate'}`,
         activeTool: null,
         collaboratingWith: collabPartner,
       });
@@ -1160,7 +1315,7 @@ export class CompanyOrchestrator {
         });
 
         // Politely return to desk after 14s if user hasn't clicked yet (folder stays on CEO desk!)
-        const nextZone: OfficeZone = Math.random() < 0.35 ? 'coffee_lounge' : ROLE_TO_DESK[agent.role];
+        const nextZone: OfficeZone = Math.random() < 0.35 ? 'coffee_lounge' : deskZone(agent.id);
         setTimeout(() => {
           if (this.busyAgents.has(agent.id)) return;
           const curr = this.store.getAgent(agent.id);
@@ -1175,7 +1330,7 @@ export class CompanyOrchestrator {
       } else {
         this.setAgentState(agent.id, {
           visualState: 'TASK_FINISHED',
-          targetZone: ROLE_TO_DESK[agent.role],
+          targetZone: deskZone(agent.id),
           currentTaskId: null,
           statusDetail: outcome.summary.slice(0, 72),
           activeTool: null,
@@ -1187,7 +1342,7 @@ export class CompanyOrchestrator {
           summary: `${agent.name} completed work: ${outcome.summary.slice(0, 90)}`,
         });
 
-        const nextZone: OfficeZone = Math.random() < 0.35 ? 'coffee_lounge' : ROLE_TO_DESK[agent.role];
+        const nextZone: OfficeZone = Math.random() < 0.35 ? 'coffee_lounge' : deskZone(agent.id);
         setTimeout(() => {
           if (this.busyAgents.has(agent.id)) return;
           const curr = this.store.getAgent(agent.id);
@@ -1203,7 +1358,7 @@ export class CompanyOrchestrator {
     } else {
       this.setAgentState(agent.id, {
         visualState: 'IDLE',
-        targetZone: ROLE_TO_DESK[agent.role],
+        targetZone: deskZone(agent.id),
         currentTaskId: null,
         statusDetail: outcome.summary.slice(0, 72),
         activeTool: null,
@@ -1224,21 +1379,19 @@ export class CompanyOrchestrator {
     const files = this.listWorkspaceFiles().slice(0, 20);
 
     return [
-      `# Company Context (${settings.companyName})`,
-      `Startup Mission: ${settings.mission}`,
-      `Your Identity: ${agent.name} — ${agent.title} (role: "${agent.role}")`,
-      `Role Charter: ${agent.systemPrompt}`,
+      `# Company: ${settings.companyName}`,
+      `Mission: ${settings.mission}`,
+      `You are ${agent.name}, ${agent.title}${agent.department ? ` in ${agent.department}` : ''} (your id: "${agent.id}").`,
+      `Your responsibilities: ${agent.systemPrompt || WORK_STYLES[agent.role].blurb}`,
+      `Save your work under ${WORK_STYLES[agent.role].folder}/ unless the task says otherwise.`,
       '',
-      '## Teammates',
-      '- pm: Maya Chen (Product Manager)',
-      '- engineer: Liam Brooks (Software Engineer)',
-      '- designer: Sofia Rossi (Product Designer)',
-      '- qa: Noah Kim (QA Engineer)',
+      '## Team (use these ids for assignee_id and to_id)',
+      describeRoster(this.store.getAgents()),
       '',
       '## Current Workspace Files',
       files.length > 0 ? files.map((f) => `- ${f.path}`).join('\n') : '(empty workspace)',
       '',
-      '## Active Task Board',
+      '## Task Board',
       tasks.length > 0
         ? tasks.map((t) => `- [${t.status}] (${t.priority}, assignee: ${t.assigneeId ?? 'none'}) ${t.title}`).join('\n')
         : '(no tasks yet)',
@@ -1248,11 +1401,12 @@ export class CompanyOrchestrator {
         ? recentMsgs.map((m) => `- ${m.fromName}: ${m.content}`).join('\n')
         : '(no messages yet)',
       '',
-      '## Operating Rules',
-      '- Work directly inside the current directory (company-workspace) using file tools to produce real artifacts.',
-      '- Be proactive: if your work naturally leads to a follow-up task for a teammate, add it in proposed_tasks.',
-      '- If a crucial product/design/architecture decision needs human CEO sign-off, set status to "needs_input" and populate "question" with concise choices.',
-      '- Always finish with the required structured JSON response matching the schema.',
+      '## How to work',
+      '- Work directly in the current directory (the company workspace) and produce real files.',
+      '- The CEO is not technical: write summaries and questions in plain, friendly language.',
+      '- If your work leads naturally to a follow-up for a teammate, add it to proposed_tasks with their id.',
+      '- If you need a decision from the CEO, set status to "needs_input" and ask one clear question with 2–4 options.',
+      '- Always finish with the required structured JSON response.',
     ].join('\n');
   }
 
@@ -1275,7 +1429,8 @@ export class CompanyOrchestrator {
       '## Direct Message from CEO',
       message,
       '',
-      'Respond helpfully as your role, create/edit workspace files if asked, propose follow-up tasks if appropriate, and return your structured JSON result.',
+      'Reply as yourself, in a friendly and plain way. Your "summary" is shown to the CEO as your chat reply, so write it as a direct answer to them.',
+      'Create or edit workspace files if they asked for something concrete, propose follow-up tasks if useful, and return your structured JSON result.',
     ].join('\n');
   }
 
@@ -1283,10 +1438,10 @@ export class CompanyOrchestrator {
     return [
       this.buildContextHeader(pm),
       '',
-      '## Daily Standup Ritual',
-      'Lead today’s startup standup! Review the startup mission, current workspace files, and task board.',
-      '1. Post a crisp standup summary in messages (to_role: "all").',
-      '2. Propose 2–3 high-impact concrete tasks in proposed_tasks distributed across engineer, designer, and qa (avoid duplicating existing open tasks).',
+      '## Daily Team Meeting',
+      'Lead today’s team meeting. Review the mission, workspace files and task board.',
+      '1. Post a short summary for everyone in messages (to_id: "all").',
+      '2. Propose 2–3 concrete, high-impact tasks in proposed_tasks, spread across the teammates best suited to them (do not duplicate open tasks).',
       '3. If a strategic product direction choice is needed from the CEO, set status to "needs_input" with a clear question; otherwise set status to "completed".',
     ].join('\n');
   }

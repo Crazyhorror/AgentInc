@@ -62,9 +62,10 @@ function tryOpenNativeFolderDialog(initialDir: string): Promise<{
   })();
 }
 
-const PORT = Number(process.env.PORT ?? 3001);
+// Own variable: a generic PORT (set by many launchers) would collide with the Vite dev server.
+const PORT = Number(process.env.AGENTINC_PORT ?? 3001);
 const HOST = process.env.HOST ?? '127.0.0.1';
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = path.resolve(process.env.AGENTINC_DATA_DIR ?? path.join(process.cwd(), 'data'));
 const TOKEN_PATH = path.join(DATA_DIR, 'bridge-token.txt');
 
 function loadOrCreateBridgeToken(): string {
@@ -135,7 +136,7 @@ async function bootstrap() {
     } else {
       res.setHeader('Access-Control-Allow-Origin', '*');
     }
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
       'Content-Type, Authorization, X-AgentInc-Token'
@@ -194,18 +195,58 @@ async function bootstrap() {
 
   // Agents
   app.patch('/api/agents/:id', (req, res) => {
-    const updated = orchestrator.updateAgentConfig(req.params.id, req.body ?? {});
-    if (!updated) {
-      res.status(404).json({ error: 'Agent not found' });
-      return;
+    try {
+      const updated = orchestrator.updateAgentConfig(req.params.id, req.body ?? {});
+      if (!updated) {
+        res.status(404).json({ error: 'Agent not found' });
+        return;
+      }
+      res.json(updated);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
     }
-    res.json(updated);
+  });
+
+  app.post('/api/agents', (req, res) => {
+    try {
+      res.status(201).json(orchestrator.hireEmployee(req.body ?? {}));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete('/api/agents/:id', (req, res) => {
+    try {
+      orchestrator.removeEmployee(req.params.id);
+      res.json({ deleted: true });
+    } catch (err) {
+      res.status(409).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Replace the whole team from the company designer
+  app.put('/api/company', (req, res) => {
+    try {
+      orchestrator.rebuildCompany(req.body ?? {});
+      res.json(orchestrator.getSnapshot());
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.post('/api/agents/:id/chat', async (req, res) => {
     const message = String(req.body?.message ?? '').trim();
     if (!message) {
       res.status(400).json({ error: 'Message is required' });
+      return;
+    }
+    const agent = orchestrator.store.getAgent(req.params.id);
+    if (!agent) {
+      res.status(404).json({ error: 'Employee not found' });
+      return;
+    }
+    if (orchestrator.isAgentBusy(agent.id)) {
+      res.status(409).json({ error: `${agent.name} is busy right now — try again when they finish.` });
       return;
     }
     try {
@@ -230,7 +271,10 @@ async function bootstrap() {
       title,
       description: description || title,
       priority: req.body?.priority ?? 'medium',
-      assigneeId: req.body?.assigneeId ?? 'pm',
+      assigneeId:
+        typeof req.body?.assigneeId === 'string' && orchestrator.store.getAgent(req.body.assigneeId)
+          ? req.body.assigneeId
+          : undefined,
       startNow: Boolean(req.body?.startNow),
     });
     res.status(201).json(task);

@@ -4,6 +4,7 @@ import { TopBar } from './components/TopBar';
 import { TeamDock } from './components/TeamDock';
 import { InspectorPanel } from './components/InspectorPanel';
 import { CompanyModals } from './components/CompanyModals';
+import { CompanyDesigner } from './components/CompanyDesigner';
 import { WorkspaceSetupModal } from './components/WorkspaceSetupModal';
 import { FileShelfModal } from './components/FileShelfModal';
 import { DeliveryHandoffBanner } from './components/DeliveryHandoffBanner';
@@ -117,6 +118,7 @@ export function App() {
 
       {/* Modals & Interactive Physical Studio Overlays */}
       <CompanyModals />
+      <CompanyDesigner />
 
       <WorkspaceSetupModal
         open={showWorkspaceModal}

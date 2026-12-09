@@ -1,6 +1,16 @@
-# AgentInc — Autonomous 3D AI Startup Office
+# AgentInc — your AI team in a 3D office
 
-An autonomous, proactive AI software startup (**Maya** - PM, **Liam** - Engineer, **Sofia** - Designer, **Noah** - QA) powered by **Google Antigravity CLI (`agy`)** models and rendered in a live **3D stylized isometric office** built with React Three Fiber.
+Design your own company — a software studio, marketing agency, content studio, online shop, research team, or one from scratch — with up to 12 people, each with their own job title, department and duties. Give them tasks in plain words, chat with each person, answer their questions, and watch them work in a live 3D office. Real work runs through **Claude Code (`claude`)** or **Google Antigravity (`agy`)** on your own computer; a free preview mode needs neither.
+
+## Desktop app
+
+```bash
+npm install
+npm run desktop        # build and open the app
+npm run desktop:dist   # make an installer in release/
+```
+
+The desktop app keeps its data in your user folder and works in `~/Documents/AgentInc` by default (pick any folder from the app).
 
 ## Architecture: Hosted 3D Frontend + Local Antigravity Companion Bridge
 

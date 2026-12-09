@@ -7,6 +7,8 @@ interface ModalDialogProps {
   title: string;
   subtitle?: string;
   kicker?: string;
+  /** Roomier dialog for editors like the company designer. */
+  wide?: boolean;
   children: ReactNode;
 }
 
@@ -15,7 +17,8 @@ export function ModalDialog({
   onClose,
   title,
   subtitle,
-  kicker = 'AGENTINC EXECUTIVE DESK',
+  kicker,
+  wide = false,
   children,
 }: ModalDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -76,13 +79,13 @@ export function ModalDialog({
   return (
     <dialog
       ref={dialogRef}
-      className="studio-dialog"
+      className={`studio-dialog${wide ? ' wide' : ''}`}
       aria-labelledby={titleId}
       {...({ closedby: 'any' } as Record<string, string>)}
     >
       <div className="dialog-header">
         <div>
-          <span className="office-eyebrow">{kicker}</span>
+          {kicker && <span className="office-eyebrow">{kicker}</span>}
           <h1 id={titleId} className="dialog-title">
             {title}
           </h1>

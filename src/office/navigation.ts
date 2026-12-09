@@ -1,4 +1,5 @@
-import type { AgentRole, OfficeZone } from '../../shared/types';
+import type { OfficeZone } from '../../shared/types';
+import { deskOwner } from '../../shared/company';
 
 export interface Vec2 {
   x: number;
@@ -12,76 +13,116 @@ export interface ZoneSlot {
   seated?: boolean;
 }
 
-// Per-role standing/seating slots for every zone so multiple agents never clip
-export function getZoneSlot(zone: OfficeZone, role: AgentRole): ZoneSlot {
-  switch (zone) {
-    case 'desk_pm':
-      return { x: -4.2, z: -2.6, facingYaw: Math.PI, seated: true };
-    case 'desk_engineer':
-      return { x: 3.8, z: -2.6, facingYaw: Math.PI, seated: true };
-    case 'desk_designer':
-      return { x: -4.2, z: 1.5, facingYaw: Math.PI, seated: true };
-    case 'desk_qa':
-      return { x: 3.8, z: 1.5, facingYaw: Math.PI, seated: true };
-
-    case 'task_board': {
-      const offsets: Record<AgentRole, number> = { pm: -0.9, engineer: -0.3, designer: 0.3, qa: 0.9 };
-      return { x: offsets[role], z: -4.55, facingYaw: Math.PI, seated: false };
-    }
-
-    case 'meeting_room': {
-      const slots: Record<AgentRole, ZoneSlot> = {
-        pm: { x: -0.2, z: -2.45, facingYaw: 0, seated: false },
-        engineer: { x: 1.45, z: -1.1, facingYaw: -Math.PI / 2, seated: false },
-        designer: { x: -1.85, z: -1.1, facingYaw: Math.PI / 2, seated: false },
-        qa: { x: -0.2, z: 0.35, facingYaw: Math.PI, seated: false },
-      };
-      return slots[role];
-    }
-
-    case 'coffee_lounge': {
-      const slots: Record<AgentRole, ZoneSlot> = {
-        pm: { x: -5.1, z: 3.6, facingYaw: -Math.PI / 2, seated: false },
-        engineer: { x: -3.2, z: 3.7, facingYaw: Math.PI / 3, seated: false },
-        designer: { x: -4.5, z: 4.5, facingYaw: Math.PI, seated: false },
-        qa: { x: -2.8, z: 4.6, facingYaw: -Math.PI / 3, seated: false },
-      };
-      return slots[role];
-    }
-
-    case 'ceo_desk': {
-      const offsets: Record<AgentRole, Vec2> = {
-        pm: { x: 2.05, z: 3.7 },
-        engineer: { x: 2.05, z: 4.5 },
-        designer: { x: 3.2, z: 2.95 },
-        qa: { x: 4.4, z: 2.95 },
-      };
-      const pos = offsets[role];
-      const yaw = Math.atan2(4.0 - pos.x, 4.4 - pos.z);
-      return { x: pos.x, z: pos.z, facingYaw: yaw, seated: false };
-    }
-  }
+/** Where every desk sits for the current team; built once per roster in OfficeScene. */
+export interface OfficeLayout {
+  count: number;
+  /** Desk centres in roster order. */
+  desks: Vec2[];
+  deskIndexById: Record<string, number>;
+  /** How far the east wing extends past the original room edge (x = 7). */
+  wingWidth: number;
 }
 
-// Grid parameters for A* pathfinding across the 14x12 office floor
+// Original 4 desks in the main room, then an east wing filled column by column (3 desks each).
+const MAIN_DESKS: Vec2[] = [
+  { x: -4.2, z: -3.55 },
+  { x: 3.8, z: -3.55 },
+  { x: -4.2, z: 0.55 },
+  { x: 3.8, z: 0.55 },
+];
+const WING_START_X = 7.6;
+const WING_COL_SPACING = 3.2;
+const WING_ROWS = [-3.55, 0.55, 3.9];
+const SEAT_OFFSET_Z = 0.95;
+
+export function deskPosition(index: number): Vec2 {
+  if (index < MAIN_DESKS.length) return MAIN_DESKS[index];
+  const k = index - MAIN_DESKS.length;
+  return { x: WING_START_X + Math.floor(k / WING_ROWS.length) * WING_COL_SPACING, z: WING_ROWS[k % WING_ROWS.length] };
+}
+
+export function buildOfficeLayout(agentIds: string[]): OfficeLayout {
+  const desks = agentIds.map((_, i) => deskPosition(i));
+  const deskIndexById: Record<string, number> = {};
+  agentIds.forEach((id, i) => (deskIndexById[id] = i));
+  const wingCols = Math.ceil(Math.max(0, agentIds.length - MAIN_DESKS.length) / WING_ROWS.length);
+  return { count: agentIds.length, desks, deskIndexById, wingWidth: wingCols * WING_COL_SPACING };
+}
+
+const facing = (from: Vec2, to: Vec2) => Math.atan2(to.x - from.x, to.z - from.z);
+
+// Spots around the CEO desk, nearest first, so whoever arrives first stands closest.
+const CEO_SPOTS: Vec2[] = [
+  { x: 2.05, z: 3.7 },
+  { x: 2.05, z: 4.5 },
+  { x: 3.2, z: 2.95 },
+  { x: 4.4, z: 2.95 },
+  { x: 2.05, z: 5.3 },
+  { x: 5.5, z: 2.95 },
+  { x: 2.6, z: 2.4 },
+  { x: 3.8, z: 2.35 },
+  { x: 5.0, z: 2.35 },
+  { x: 1.4, z: 3.1 },
+  { x: 1.4, z: 4.1 },
+  { x: 1.4, z: 5.1 },
+];
+const CEO_CHAIR: Vec2 = { x: 4.0, z: 4.4 };
+const MEETING_CENTER: Vec2 = { x: -0.2, z: -1.1 };
+const LOUNGE_CENTER: Vec2 = { x: -4.2, z: 3.85 };
+
+/** Standing/seating slot for one employee (`index` in roster order) in a zone; slots never overlap. */
+export function getZoneSlot(zone: OfficeZone, index: number, layout: OfficeLayout): ZoneSlot {
+  const n = Math.max(layout.count, 1);
+  const owner = deskOwner(zone);
+  if (owner !== null) {
+    const ownerIndex = layout.deskIndexById[owner];
+    const desk = layout.desks[ownerIndex ?? index] ?? deskPosition(index);
+    const seat = { x: desk.x, z: desk.z + SEAT_OFFSET_Z };
+    if (ownerIndex === undefined || ownerIndex === index) {
+      return { ...seat, facingYaw: Math.PI, seated: true };
+    }
+    // Visiting a teammate: stand beside their chair, facing them.
+    const spot = { x: seat.x + 0.78, z: seat.z + 0.1 };
+    return { ...spot, facingYaw: facing(spot, seat), seated: false };
+  }
+
+  switch (zone) {
+    case 'task_board': {
+      const perRow = 6;
+      const spot = { x: -1.5 + (index % perRow) * 0.6, z: -4.55 + Math.floor(index / perRow) * 0.6 };
+      return { ...spot, facingYaw: Math.PI, seated: false };
+    }
+    case 'meeting_room': {
+      const radius = n <= 4 ? 1.35 : 1.75;
+      const angle = -Math.PI / 2 + (index / n) * Math.PI * 2;
+      const spot = { x: MEETING_CENTER.x + Math.cos(angle) * radius, z: MEETING_CENTER.z + Math.sin(angle) * radius };
+      return { ...spot, facingYaw: facing(spot, MEETING_CENTER), seated: false };
+    }
+    case 'coffee_lounge': {
+      // Ellipse keeps people off the sofa (south) and the coffee counter (west).
+      const angle = 0.4 + (index / Math.max(n, 4)) * Math.PI * 2;
+      const spot = { x: LOUNGE_CENTER.x + Math.cos(angle) * 1.3, z: LOUNGE_CENTER.z + Math.sin(angle) * 0.85 };
+      return { ...spot, facingYaw: facing(spot, LOUNGE_CENTER), seated: false };
+    }
+    case 'ceo_desk': {
+      const spot = CEO_SPOTS[index % CEO_SPOTS.length];
+      return { ...spot, facingYaw: facing(spot, CEO_CHAIR), seated: false };
+    }
+  }
+  // Unknown or legacy zone names: send them home to their own desk.
+  const desk = layout.desks[index] ?? deskPosition(index);
+  return { x: desk.x, z: desk.z + SEAT_OFFSET_Z, facingYaw: Math.PI, seated: true };
+}
+
+// Grid parameters for A* pathfinding; the east edge grows with the desk wing.
 const MIN_X = -6.25;
-const MAX_X = 6.25;
+const BASE_MAX_X = 6.25;
 const MIN_Z = -5.25;
 const MAX_Z = 5.25;
 const CELL = 0.5;
-const COLS = Math.round((MAX_X - MIN_X) / CELL) + 1; // 26
-const ROWS = Math.round((MAX_Z - MIN_Z) / CELL) + 1; // 22
 
-// Axis-aligned solid obstacle rectangles [minX, maxX, minZ, maxZ]
-const OBSTACLES: Array<[number, number, number, number]> = [
-  // PM Desk
-  [-5.45, -2.95, -4.1, -3.05],
-  // Engineer Desk
-  [2.55, 5.05, -4.1, -3.05],
-  // Designer Desk
-  [-5.45, -2.95, 0.0, 1.05],
-  // QA Desk
-  [2.55, 5.05, 0.0, 1.05],
+// Fixed furniture [minX, maxX, minZ, maxZ]; desks are added per layout.
+const FIXED_OBSTACLES: Array<[number, number, number, number]> = [
   // Central Meeting Table
   [-1.25, 0.85, -1.9, -0.3],
   // Coffee counter along West wall
@@ -94,41 +135,58 @@ const OBSTACLES: Array<[number, number, number, number]> = [
   [2.85, 5.2, 3.7, 5.1],
 ];
 
-const blockedGrid: boolean[][] = Array.from({ length: ROWS }, (_, r) =>
-  Array.from({ length: COLS }, (_, c) => {
-    const x = MIN_X + c * CELL;
-    const z = MIN_Z + r * CELL;
-    return OBSTACLES.some(([x0, x1, z0, z1]) => x >= x0 && x <= x1 && z >= z0 && z <= z1);
-  })
-);
-
-function worldToGrid(x: number, z: number): [number, number] {
-  const c = Math.max(0, Math.min(COLS - 1, Math.round((x - MIN_X) / CELL)));
-  const r = Math.max(0, Math.min(ROWS - 1, Math.round((z - MIN_Z) / CELL)));
-  return [r, c];
+interface NavGrid {
+  cols: number;
+  rows: number;
+  blocked: boolean[][];
 }
 
-function gridToWorld(r: number, c: number): Vec2 {
-  return { x: MIN_X + c * CELL, z: MIN_Z + r * CELL };
+const gridCache = new Map<number, NavGrid>();
+
+function getGrid(deskCount: number): NavGrid {
+  const cached = gridCache.get(deskCount);
+  if (cached) return cached;
+  const desks = Array.from({ length: deskCount }, (_, i) => deskPosition(i));
+  const maxX = Math.max(BASE_MAX_X, ...desks.map((d) => d.x + 1.6));
+  const cols = Math.round((maxX - MIN_X) / CELL) + 1;
+  const rows = Math.round((MAX_Z - MIN_Z) / CELL) + 1;
+  const obstacles = [
+    ...FIXED_OBSTACLES,
+    ...desks.map((d): [number, number, number, number] => [d.x - 1.25, d.x + 1.25, d.z - 0.55, d.z + 0.5]),
+  ];
+  const blocked = Array.from({ length: rows }, (_, r) =>
+    Array.from({ length: cols }, (_, c) => {
+      const x = MIN_X + c * CELL;
+      const z = MIN_Z + r * CELL;
+      return obstacles.some(([x0, x1, z0, z1]) => x >= x0 && x <= x1 && z >= z0 && z <= z1);
+    })
+  );
+  const grid = { cols, rows, blocked };
+  gridCache.set(deskCount, grid);
+  return grid;
 }
 
-function findNearestWalkable(r0: number, c0: number): [number, number] {
-  if (!blockedGrid[r0][c0]) return [r0, c0];
-  for (let rad = 1; rad <= 5; rad++) {
-    for (let dr = -rad; dr <= rad; dr++) {
-      for (let dc = -rad; dc <= rad; dc++) {
-        const nr = r0 + dr;
-        const nc = c0 + dc;
-        if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS && !blockedGrid[nr][nc]) {
-          return [nr, nc];
+export function findOfficePath(from: Vec2, to: Vec2, deskCount = 4): Vec2[] {
+  const { cols: COLS, rows: ROWS, blocked: blockedGrid } = getGrid(deskCount);
+  const worldToGrid = (x: number, z: number): [number, number] => [
+    Math.max(0, Math.min(ROWS - 1, Math.round((z - MIN_Z) / CELL))),
+    Math.max(0, Math.min(COLS - 1, Math.round((x - MIN_X) / CELL))),
+  ];
+  const gridToWorld = (r: number, c: number): Vec2 => ({ x: MIN_X + c * CELL, z: MIN_Z + r * CELL });
+  const findNearestWalkable = (r0: number, c0: number): [number, number] => {
+    if (!blockedGrid[r0][c0]) return [r0, c0];
+    for (let rad = 1; rad <= 5; rad++) {
+      for (let dr = -rad; dr <= rad; dr++) {
+        for (let dc = -rad; dc <= rad; dc++) {
+          const nr = r0 + dr;
+          const nc = c0 + dc;
+          if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS && !blockedGrid[nr][nc]) return [nr, nc];
         }
       }
     }
-  }
-  return [r0, c0];
-}
+    return [r0, c0];
+  };
 
-export function findOfficePath(from: Vec2, to: Vec2): Vec2[] {
   const distDirect = Math.hypot(to.x - from.x, to.z - from.z);
   if (distDirect < 0.35) return [to];
 

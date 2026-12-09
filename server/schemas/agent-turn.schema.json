@@ -51,13 +51,13 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["title", "description", "assignee_role", "priority"],
+        "required": ["title", "description", "assignee_id", "priority"],
         "properties": {
           "title": { "type": "string" },
           "description": { "type": "string" },
-          "assignee_role": {
+          "assignee_id": {
             "type": "string",
-            "enum": ["pm", "engineer", "designer", "qa"]
+            "description": "The id of the teammate who should do this task, exactly as listed in the Team section of the prompt."
           },
           "priority": {
             "type": "string",
@@ -72,16 +72,16 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["to_role", "content"],
+        "required": ["to_id", "content"],
         "properties": {
-          "to_role": {
+          "to_id": {
             "type": "string",
-            "enum": ["pm", "engineer", "designer", "qa", "all"]
+            "description": "A teammate id from the Team section, or \"all\" for the whole team."
           },
           "content": { "type": "string" }
         }
       },
-      "description": "Short team chat updates or handoff notes to coworkers or #general ('all')."
+      "description": "Short team chat updates or handoff notes to teammates (by id) or the whole team ('all')."
     }
   }
 }

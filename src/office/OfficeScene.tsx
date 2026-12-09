@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -11,7 +11,7 @@ import type {
 } from '../../shared/types';
 import { OfficeEnvironment } from './OfficeEnvironment';
 import { AgentCharacter } from './AgentCharacter';
-import type { Vec2 } from './navigation';
+import { buildOfficeLayout, type Vec2 } from './navigation';
 
 interface OfficeSceneProps {
   agents: AgentProfile[];
@@ -40,7 +40,9 @@ function CameraRigAndProjector({
   positionsRef,
   tagNodesRef,
   landmarkNodesRef,
+  wingWidth,
 }: {
+  wingWidth: number;
   selectedAgentId: string | null;
   followSelected: boolean;
   positionsRef: React.MutableRefObject<Record<string, Vec2>>;
@@ -48,14 +50,16 @@ function CameraRigAndProjector({
   landmarkNodesRef: React.MutableRefObject<Record<string, HTMLDivElement | null>>;
 }) {
   const controlsRef = useRef<OrbitControlsImpl>(null);
-  const desiredTarget = useRef(new THREE.Vector3(0, 0.7, -0.35));
+  // Centre the camera on the whole floor, including the east desk wing when the team is big.
+  const centerX = wingWidth / 2;
+  const desiredTarget = useRef(new THREE.Vector3(centerX, 0.7, -0.35));
   const { camera, size } = useThree();
   const initializedRef = useRef(false);
 
   // Auto-fit orthographic zoom cleanly to viewport dimensions on mount & resize
   useEffect(() => {
     if (camera instanceof THREE.OrthographicCamera) {
-      const fitZoom = Math.max(18, Math.min(44, Math.min(size.width / 22, size.height / 16)));
+      const fitZoom = Math.max(14, Math.min(44, Math.min(size.width / (22 + wingWidth), size.height / (16 + wingWidth * 0.55))));
       if (!initializedRef.current) {
         camera.zoom = fitZoom;
         camera.updateProjectionMatrix();
@@ -65,7 +69,7 @@ function CameraRigAndProjector({
         camera.updateProjectionMatrix();
       }
     }
-  }, [camera, size.width, size.height]);
+  }, [camera, size.width, size.height, wingWidth]);
 
   useFrame((_, rawDelta) => {
     const controls = controlsRef.current;
@@ -120,13 +124,13 @@ function CameraRigAndProjector({
       makeDefault
       enableDamping
       dampingFactor={0.07}
-      minZoom={16}
+      minZoom={12}
       maxZoom={85}
       minPolarAngle={Math.PI / 6}
       maxPolarAngle={Math.PI / 2.35}
       minAzimuthAngle={-Math.PI / 2.2}
       maxAzimuthAngle={Math.PI / 1.4}
-      target={[0, 0.7, -0.35]}
+      target={[centerX, 0.7, -0.35]}
     />
   );
 }
@@ -149,6 +153,9 @@ export function OfficeScene({
   onTaskBoardClick,
   onFileShelfClick,
 }: OfficeSceneProps) {
+  const agentIdsKey = agents.map((a) => a.id).join('|');
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- rebuild only when the roster changes, not on every state tick
+  const layout = useMemo(() => buildOfficeLayout(agents.map((a) => a.id)), [agentIdsKey]);
   const positionsRef = useRef<Record<string, Vec2>>({});
   const tagNodesRef = useRef<Record<string, HTMLDivElement | null>>({});
   const landmarkNodesRef = useRef<Record<string, HTMLDivElement | null>>({});
@@ -189,10 +196,10 @@ export function OfficeScene({
           color={sunColor}
           castShadow
           shadow-mapSize={[2048, 2048]}
-          shadow-camera-left={-11}
-          shadow-camera-right={11}
-          shadow-camera-top={11}
-          shadow-camera-bottom={-11}
+          shadow-camera-left={-11 - layout.wingWidth * 0.6}
+          shadow-camera-right={11 + layout.wingWidth * 0.6}
+          shadow-camera-top={11 + layout.wingWidth * 0.6}
+          shadow-camera-bottom={-11 - layout.wingWidth * 0.6}
           shadow-bias={-0.0005}
         />
         <directionalLight
@@ -204,6 +211,7 @@ export function OfficeScene({
         {/* Actual 3D Startup Office Environment */}
         <OfficeEnvironment
           agents={agents}
+          layout={layout}
           tasks={tasks}
           workspaceFiles={workspaceFiles}
           lighting={lighting}
@@ -216,10 +224,12 @@ export function OfficeScene({
         />
 
         {/* Animated Startup Employees (PM, Engineer, Designer, QA) */}
-        {agents.map((agent) => (
+        {agents.map((agent, i) => (
           <AgentCharacter
             key={agent.id}
             agent={agent}
+            slotIndex={i}
+            layout={layout}
             isSelected={selectedAgentId === agent.id}
             onSelect={(id) => onSelectAgent(id)}
             onQuestionClick={(id) => onQuestionClick(id)}
@@ -237,6 +247,7 @@ export function OfficeScene({
           positionsRef={positionsRef}
           tagNodesRef={tagNodesRef}
           landmarkNodesRef={landmarkNodesRef}
+          wingWidth={layout.wingWidth}
         />
       </Canvas>
 
@@ -367,7 +378,7 @@ export function OfficeScene({
               >
                 <span className="dot" style={{ backgroundColor: agent.accentColor }} />
                 <span className="name">{agent.name.split(' ')[0]}</span>
-                <span className="role">{agent.role.toUpperCase()}</span>
+                <span className="role">{agent.title}</span>
               </button>
             </div>
           );
