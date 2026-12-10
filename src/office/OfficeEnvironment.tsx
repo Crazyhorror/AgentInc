@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import * as THREE from 'three';
+import type { OfficeLayout } from './navigation';
 import type {
   AgentProfile,
+  AgentRole,
   LightingPreset,
   TaskItem,
   WorkspaceFileEntry,
@@ -10,6 +12,7 @@ import type {
 
 interface OfficeEnvironmentProps {
   agents: AgentProfile[];
+  layout: OfficeLayout;
   tasks: TaskItem[];
   workspaceFiles: WorkspaceFileEntry[];
   lighting: LightingPreset;
@@ -312,7 +315,7 @@ function Workstation({
   isNight,
 }: {
   position: [number, number, number];
-  role: 'pm' | 'engineer' | 'designer' | 'qa';
+  role: AgentRole;
   accent: string;
   isWorking: boolean;
   isNight: boolean;
@@ -452,6 +455,64 @@ function Workstation({
         </group>
       )}
 
+      {role === 'writer' && (
+        <group position={[-0.8, 0.83, 0.05]}>
+          {/* Manuscript stack + pen */}
+          {[0, 1, 2].map((i) => (
+            <mesh key={i} position={[0, i * 0.012, 0]} rotation={[0, i * 0.08, 0]} castShadow>
+              <boxGeometry args={[0.3, 0.01, 0.4]} />
+              <meshStandardMaterial color="#fffbeb" roughness={0.9} />
+            </mesh>
+          ))}
+          <mesh position={[0.06, 0.05, 0.02]} rotation={[Math.PI / 2, 0, 0.5]}>
+            <cylinderGeometry args={[0.012, 0.012, 0.26, 6]} />
+            <meshStandardMaterial color={accent} />
+          </mesh>
+        </group>
+      )}
+
+      {role === 'analyst' && (
+        <group position={[-0.82, 0.83, -0.05]}>
+          {/* Little desk bar chart */}
+          {[0.12, 0.22, 0.16, 0.3].map((h, i) => (
+            <mesh key={i} position={[-0.12 + i * 0.08, h / 2, 0]} castShadow>
+              <boxGeometry args={[0.06, h, 0.06]} />
+              <meshStandardMaterial color={i === 3 ? accent : '#94a3b8'} roughness={0.5} />
+            </mesh>
+          ))}
+        </group>
+      )}
+
+      {role === 'marketer' && (
+        <group position={[-0.82, 0.83, -0.02]}>
+          {/* Phone on a stand + megaphone */}
+          <mesh position={[0, 0.1, 0]} rotation={[-0.3, 0.3, 0]} castShadow>
+            <boxGeometry args={[0.1, 0.2, 0.015]} />
+            <meshStandardMaterial color="#0f172a" />
+          </mesh>
+          <mesh position={[0.16, 0.06, 0.12]} rotation={[0, 0, Math.PI / 2]} castShadow>
+            <coneGeometry args={[0.07, 0.2, 12, 1, true]} />
+            <meshStandardMaterial color={accent} side={THREE.DoubleSide} />
+          </mesh>
+        </group>
+      )}
+
+      {role === 'support' && (
+        <group position={[-0.82, 0.86, 0.02]}>
+          {/* Headset resting on the desk */}
+          <mesh rotation={[Math.PI / 2, 0, 0]} castShadow>
+            <torusGeometry args={[0.1, 0.014, 8, 16, Math.PI]} />
+            <meshStandardMaterial color="#1e293b" />
+          </mesh>
+          {[-0.1, 0.1].map((x) => (
+            <mesh key={x} position={[x, 0, 0]} castShadow>
+              <cylinderGeometry args={[0.04, 0.04, 0.03, 12]} />
+              <meshStandardMaterial color={accent} />
+            </mesh>
+          ))}
+        </group>
+      )}
+
       {/* Coffee mug on every desk */}
       <mesh position={[0.85, 0.86, 0.22]} castShadow>
         <cylinderGeometry args={[0.055, 0.05, 0.12, 10]} />
@@ -490,6 +551,7 @@ function Workstation({
 
 export function OfficeEnvironment({
   agents,
+  layout,
   tasks,
   workspaceFiles,
   lighting,
@@ -506,7 +568,7 @@ export function OfficeEnvironment({
   const workingMap = useMemo(() => {
     const map: Record<string, boolean> = {};
     for (const a of agents) {
-      map[a.role] = a.visualState === 'WORKING' || a.visualState === 'THINKING';
+      map[a.id] = a.visualState === 'WORKING' || a.visualState === 'THINKING';
     }
     return map;
   }, [agents]);
@@ -521,13 +583,13 @@ export function OfficeEnvironment({
     return { todo, doing, done };
   }, [tasks]);
 
-  const roleColor = (id: string | null) => {
-    if (id === 'pm') return '#a78bfa';
-    if (id === 'engineer') return '#38bdf8';
-    if (id === 'designer') return '#fb7185';
-    if (id === 'qa') return '#34d399';
-    return '#fde047';
-  };
+  const accentById = useMemo(() => Object.fromEntries(agents.map((a) => [a.id, a.accentColor])), [agents]);
+  const roleColor = (id: string | null) => (id && accentById[id]) || '#fde047';
+
+  // The room is x ∈ [-7, 7] plus the east desk wing.
+  const wing = layout.wingWidth;
+  const roomCenterX = wing / 2;
+  const wingColumns = Array.from({ length: Math.round(wing / 3.2) }, (_, i) => 7.6 + i * 3.2);
 
   const windowSkyColor = isNight ? '#0f172a' : isSunset ? '#fb923c' : '#bae6fd';
   const windowEmissive = isNight ? '#1e293b' : isSunset ? '#f97316' : '#7dd3fc';
@@ -537,19 +599,19 @@ export function OfficeEnvironment({
   return (
     <group>
       {/* ==================== STUDIO BASE SLAB & WOOD FLOOR ==================== */}
-      <mesh position={[0, -0.25, 0]} receiveShadow>
-        <boxGeometry args={[14.4, 0.5, 12.4]} />
+      <mesh position={[roomCenterX, -0.25, 0]} receiveShadow>
+        <boxGeometry args={[14.4 + wing, 0.5, 12.4]} />
         <meshStandardMaterial color="#1e293b" roughness={0.85} />
       </mesh>
-      <mesh position={[0, 0.005, 0]} receiveShadow>
-        <boxGeometry args={[14, 0.04, 12]} />
+      <mesh position={[roomCenterX, 0.005, 0]} receiveShadow>
+        <boxGeometry args={[14 + wing, 0.04, 12]} />
         <meshStandardMaterial color={floorColor} roughness={0.78} />
       </mesh>
 
       {/* Subtle decorative wooden floor plank seams */}
       {Array.from({ length: 11 }, (_, i) => -5.0 + i * 1.0).map((zPos) => (
-        <mesh key={zPos} position={[0, 0.027, zPos]} receiveShadow>
-          <boxGeometry args={[13.9, 0.004, 0.025]} />
+        <mesh key={zPos} position={[roomCenterX, 0.027, zPos]} receiveShadow>
+          <boxGeometry args={[13.9 + wing, 0.004, 0.025]} />
           <meshStandardMaterial color="#9a7450" roughness={0.9} transparent opacity={0.35} />
         </mesh>
       ))}
@@ -573,8 +635,8 @@ export function OfficeEnvironment({
 
       {/* ==================== CUTAWAY ARCHITECTURE WALLS ==================== */}
       {/* North Wall */}
-      <mesh position={[0, 2.05, -6.05]} receiveShadow castShadow>
-        <boxGeometry args={[14.3, 4.1, 0.28]} />
+      <mesh position={[roomCenterX, 2.05, -6.05]} receiveShadow castShadow>
+        <boxGeometry args={[14.3 + wing, 4.1, 0.28]} />
         <meshStandardMaterial color={wallColor} roughness={0.85} />
       </mesh>
       {/* West Wall */}
@@ -583,8 +645,8 @@ export function OfficeEnvironment({
         <meshStandardMaterial color={wallColor} roughness={0.85} />
       </mesh>
       {/* Baseboards */}
-      <mesh position={[0, 0.14, -5.89]}>
-        <boxGeometry args={[14.0, 0.22, 0.05]} />
+      <mesh position={[roomCenterX, 0.14, -5.89]}>
+        <boxGeometry args={[14.0 + wing, 0.22, 0.05]} />
         <meshStandardMaterial color="#475569" roughness={0.6} />
       </mesh>
       <mesh position={[-6.89, 0.14, 0]}>
@@ -593,7 +655,7 @@ export function OfficeEnvironment({
       </mesh>
 
       {/* Panoramic Loft Windows on North Wall (left & right of Kanban board) */}
-      {[-4.3, 4.3].map((wx, idx) => (
+      {[-4.3, 4.3, ...wingColumns].map((wx, idx) => (
         <group key={idx} position={[wx, 2.25, -5.89]}>
           <mesh>
             <boxGeometry args={[3.2, 2.1, 0.08]} />
@@ -735,35 +797,21 @@ export function OfficeEnvironment({
         )}
       </group>
 
-      {/* ==================== 4 DEDICATED ROLE WORKSTATIONS ==================== */}
-      <Workstation
-        position={[-4.2, 0, -3.55]}
-        role="pm"
-        accent="#a78bfa"
-        isWorking={Boolean(workingMap.pm)}
-        isNight={isNight}
-      />
-      <Workstation
-        position={[3.8, 0, -3.55]}
-        role="engineer"
-        accent="#38bdf8"
-        isWorking={Boolean(workingMap.engineer)}
-        isNight={isNight}
-      />
-      <Workstation
-        position={[-4.2, 0, 0.55]}
-        role="designer"
-        accent="#fb7185"
-        isWorking={Boolean(workingMap.designer)}
-        isNight={isNight}
-      />
-      <Workstation
-        position={[3.8, 0, 0.55]}
-        role="qa"
-        accent="#34d399"
-        isWorking={Boolean(workingMap.qa)}
-        isNight={isNight}
-      />
+      {/* ==================== ONE WORKSTATION PER EMPLOYEE ==================== */}
+      {agents.map((a, i) => {
+        const desk = layout.desks[i];
+        if (!desk) return null;
+        return (
+          <Workstation
+            key={a.id}
+            position={[desk.x, 0, desk.z]}
+            role={a.role}
+            accent={a.accentColor}
+            isWorking={Boolean(workingMap[a.id])}
+            isNight={isNight}
+          />
+        );
+      })}
 
       {/* ==================== CENTRAL MEETING ROOM AREA ==================== */}
       <group position={[-0.2, 0, -1.1]}>
@@ -963,7 +1011,7 @@ export function OfficeEnvironment({
       <PottedPlant position={[-1.9, 0, 5.25]} scale={0.95} />
 
       {/* Warm Overhead Pendant Lamps */}
-      {[-4.2, -0.2, 3.8].map((px, idx) => (
+      {[-4.2, -0.2, 3.8, ...wingColumns].map((px, idx) => (
         <group key={idx} position={[px, 3.7, -1.6]}>
           <mesh>
             <cylinderGeometry args={[0.02, 0.02, 0.7, 6]} />

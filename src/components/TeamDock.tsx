@@ -1,17 +1,17 @@
-import { Crosshair, FolderOpen } from 'lucide-react';
+import { Crosshair, FolderOpen, UsersRound } from 'lucide-react';
 import { useCompanyStore } from '../store/useCompanyStore';
 
-const STATE_STAMPS: Record<string, string> = {
-  IDLE: 'At Desk',
-  WALKING: 'Walking',
-  TASK_RECEIVED: 'Briefed',
-  THINKING: 'Planning',
-  WORKING: 'Drafting',
-  COLLABORATING: 'Huddle',
-  HAS_QUESTION: 'Needs CEO',
-  DELIVERING: 'Delivering!',
-  TASK_FINISHED: 'Shipped',
-  ERROR: 'Blocked',
+export const STATUS_WORDS: Record<string, string> = {
+  IDLE: 'Available',
+  WALKING: 'On the move',
+  TASK_RECEIVED: 'Starting',
+  THINKING: 'Thinking',
+  WORKING: 'Working',
+  COLLABORATING: 'In a meeting',
+  HAS_QUESTION: 'Needs you',
+  DELIVERING: 'Bringing work',
+  TASK_FINISHED: 'Done',
+  ERROR: 'Stuck',
 };
 
 export function TeamDock() {
@@ -26,22 +26,27 @@ export function TeamDock() {
   } = useCompanyStore();
 
   return (
-    <aside className="badge-rack-dock" aria-label="Studio Team Roster">
+    <aside className="badge-rack-dock" aria-label="Team">
       <div className="badge-rack-rail">
         <div className="rack-title-group">
-          <span className="rack-brass-rivet" aria-hidden="true" />
-          <span className="rack-label">STAFF IN-OUT BOARD</span>
+          <span className="rack-label">Team · {agents.length}</span>
         </div>
-        <button
-          type="button"
-          className={`rack-pin-toggle ${followSelected ? 'on' : ''}`}
-          onClick={() => setFollowSelected(!followSelected)}
-          aria-pressed={followSelected}
-          title="Track selected employee with camera"
-        >
-          <Crosshair size={11} />
-          <span>Track</span>
-        </button>
+        <div className="rack-actions">
+          <button
+            type="button"
+            className={`rack-pin-toggle ${followSelected ? 'on' : ''}`}
+            onClick={() => setFollowSelected(!followSelected)}
+            aria-pressed={followSelected}
+            title="Keep the camera on the selected person"
+          >
+            <Crosshair size={11} />
+            <span>Follow</span>
+          </button>
+          <button type="button" className="rack-pin-toggle" onClick={() => setOpenModal('company')} title="Add, remove or change people">
+            <UsersRound size={11} />
+            <span>Edit team</span>
+          </button>
+        </div>
       </div>
 
       <div className="lanyard-cards-list">
@@ -84,10 +89,13 @@ export function TeamDock() {
                   <span className="badge-name">{agent.name}</span>
                   <span className={`badge-stamp state-${agent.visualState.toLowerCase()}`}>
                     {isDelivering && <FolderOpen size={10} />}
-                    <span>{STATE_STAMPS[agent.visualState] ?? agent.visualState}</span>
+                    <span>{STATUS_WORDS[agent.visualState] ?? agent.visualState}</span>
                   </span>
                 </div>
-                <div className="badge-role">{agent.title}</div>
+                <div className="badge-role">
+                  {agent.title}
+                  {agent.department ? ` · ${agent.department}` : ''}
+                </div>
                 <div className="badge-detail">{agent.statusDetail}</div>
               </div>
             </button>

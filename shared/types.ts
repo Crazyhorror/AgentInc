@@ -1,4 +1,5 @@
-export type AgentRole = 'pm' | 'engineer' | 'designer' | 'qa';
+/** Work style: drives desk props and default output folder. Labels live in shared/company.ts. */
+export type AgentRole = 'pm' | 'engineer' | 'designer' | 'qa' | 'writer' | 'analyst' | 'marketer' | 'support';
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh';
 
@@ -15,10 +16,7 @@ export type AgentVisualState =
   | 'ERROR';
 
 export type OfficeZone =
-  | 'desk_pm'
-  | 'desk_engineer'
-  | 'desk_designer'
-  | 'desk_qa'
+  | `desk:${string}` // an employee's own desk, keyed by agent id
   | 'task_board'
   | 'meeting_room'
   | 'coffee_lounge'
@@ -44,6 +42,7 @@ export interface AgentProfile {
   id: string;
   name: string;
   title: string;
+  department: string;
   role: AgentRole;
   accentColor: string;
   shirtColor: string;

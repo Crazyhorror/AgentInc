@@ -6,7 +6,10 @@ import type { RunnerCallbacks, RunnerOutput } from './demoRunner.js';
 import { AGENT_TURN_SCHEMA_PATH, coerceStructuredResult } from './turnUtils.js';
 
 const CLAUDE_SESSION_PREFIX = 'claude:';
-const TURN_TIMEOUT_MS = 240_000;
+// Kill only a CLI that has gone silent; a single Bash tool call may legitimately run up to 10 min without output.
+const IDLE_TIMEOUT_MS = 12 * 60_000;
+// Safety net against a turn that keeps streaming but never finishes.
+const MAX_TURN_MS = 60 * 60_000;
 
 export const CLAUDE_MODELS = [
   { id: 'claude-sonnet-low', label: 'Claude Sonnet (Low)' },
@@ -21,6 +24,13 @@ export const CLAUDE_MODELS = [
   { id: 'claude-haiku-medium', label: 'Claude Haiku (Medium)' },
   { id: 'claude-haiku-high', label: 'Claude Haiku (High)' },
 ];
+
+// Only load the tools agents use: the full default set adds ~23k tokens to every request.
+const BASE_TOOLS = 'Read,Write,Edit,Bash,Glob,Grep';
+const WEB_ROLES = new Set(['analyst', 'marketer']);
+export function toolsForRole(role: string): string {
+  return WEB_ROLES.has(role) ? `${BASE_TOOLS},WebSearch,WebFetch` : BASE_TOOLS;
+}
 
 let cachedSchemaJson: string | null = null;
 function getAgentTurnSchemaJson(): string {
@@ -112,6 +122,10 @@ async function runClaudeAttempt(params: {
     '--permission-prompts',
     'none',
     '--disable-slash-commands',
+    '--tools',
+    toolsForRole(agent.role),
+    // No MCP servers: claude.ai account connectors otherwise load mid-turn and add ~90k tokens per request.
+    '--strict-mcp-config',
     '--setting-sources',
     '',
   ];
@@ -138,7 +152,7 @@ async function runClaudeAttempt(params: {
     let isErrorResult = false;
     let resultErrorMsg = '';
     let thoughtBuffer = '';
-    let timedOut = false;
+    let timedOut: 'idle' | 'max' | null = null;
 
     const flushThought = () => {
       const cleaned = thoughtBuffer.trim();
@@ -146,10 +160,20 @@ async function runClaudeAttempt(params: {
       if (cleaned) callbacks.onThought?.(cleaned);
     };
 
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const stop = (reason: 'idle' | 'max') => {
+      timedOut = reason;
       child.kill();
-    }, TURN_TIMEOUT_MS);
+    };
+    const maxTimer = setTimeout(() => stop('max'), MAX_TURN_MS);
+    let idleTimer = setTimeout(() => stop('idle'), IDLE_TIMEOUT_MS);
+    const touch = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => stop('idle'), IDLE_TIMEOUT_MS);
+    };
+    const clearTimers = () => {
+      clearTimeout(maxTimer);
+      clearTimeout(idleTimer);
+    };
 
     const recordSessionId = (sid: unknown) => {
       if (typeof sid === 'string' && sid.trim()) {
@@ -245,6 +269,7 @@ async function runClaudeAttempt(params: {
     };
 
     child.stdout.on('data', (chunk: Buffer) => {
+      touch();
       buffer += chunk.toString('utf8');
       let nl = buffer.indexOf('\n');
       while (nl !== -1) {
@@ -256,21 +281,28 @@ async function runClaudeAttempt(params: {
     });
 
     child.stderr.on('data', (chunk: Buffer) => {
+      touch();
       stderrText += chunk.toString('utf8');
     });
 
     child.on('error', (err) => {
-      clearTimeout(timer);
+      clearTimers();
       reject(new Error(`Failed to spawn claude CLI: ${err.message}`));
     });
 
     child.on('close', (code) => {
-      clearTimeout(timer);
+      clearTimers();
       if (buffer.trim()) processLine(buffer);
       flushThought();
 
       if (timedOut) {
-        reject(new Error(`Claude Code CLI timed out after ${TURN_TIMEOUT_MS / 1000}s`));
+        reject(
+          new Error(
+            timedOut === 'idle'
+              ? `Claude Code CLI went silent for ${IDLE_TIMEOUT_MS / 60_000} min and was stopped`
+              : `Claude Code CLI turn exceeded ${MAX_TURN_MS / 60_000} min and was stopped`
+          )
+        );
         return;
       }
 
@@ -297,9 +329,12 @@ export async function runClaudeTurn(params: {
   workspaceDir: string;
   permissionMode: 'plan' | 'accept-edits' | 'auto';
   callbacks: RunnerCallbacks;
+  /** Continue the agent's last session; false starts fresh so old history is not re-sent. */
+  resume: boolean;
 }): Promise<RunnerOutput> {
   const { agent } = params;
   const resumeSessionId =
+    params.resume &&
     agent.conversationId && agent.conversationId.startsWith(CLAUDE_SESSION_PREFIX)
       ? agent.conversationId.slice(CLAUDE_SESSION_PREFIX.length)
       : null;

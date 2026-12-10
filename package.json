@@ -12,7 +12,12 @@
     "start": "tsx server/index.ts",
     "cf:dev": "cf dev",
     "cf:build": "cf build",
-    "deploy": "cf deploy"
+    "deploy": "cf deploy",
+    "build:server": "esbuild server/index.ts --bundle --platform=node --format=cjs --target=node22 --outfile=dist-server/server.cjs --log-level=warning",
+    "desktop": "npm run build:desktop && electron .",
+    "desktop:pack": "npm run build:desktop && electron-builder --dir",
+    "desktop:dist": "npm run build:desktop && electron-builder",
+    "build:desktop": "tsc --noEmit && vite build --mode desktop && npm run build:server"
   },
   "dependencies": {
     "@react-three/drei": "^10.0.7",
@@ -38,8 +43,43 @@
     "@vitejs/plugin-react": "^5.2.0",
     "cf": "^1.0.0-rc.9",
     "concurrently": "^9.1.2",
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3",
     "vite": "^7.3.8"
+  },
+  "description": "AgentInc — design your own AI company and watch it work in a 3D office.",
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "com.agentinc.desktop",
+    "productName": "AgentInc",
+    "directories": {
+      "output": "release"
+    },
+    "asar": false,
+    "files": [
+      "electron/**",
+      "dist/**",
+      "dist-server/**",
+      "server/schemas/**",
+      "package.json",
+      "!node_modules/**"
+    ],
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Office",
+      "maintainer": "AgentInc"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.productivity"
+    }
   }
 }

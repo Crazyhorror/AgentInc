@@ -2,25 +2,17 @@ import type {
   ActivityEvent,
   AgentProfile,
   AgentQuestion,
-  AgentRole,
   CompanyMessage,
   CompanySettings,
   CompanySnapshot,
-  OfficeZone,
   TaskItem,
-  TaskPriority,
   WorkDelivery,
   WorkspaceFileEntry,
 } from '../../shared/types';
 import { classifyFile } from '../../shared/fileTypes';
+import { buildAgentFromSpec, COMPANY_TEMPLATES, deskZone, findByStyle, getLeadAgent, WORK_STYLES } from '../../shared/company';
 import type { StreamLine } from './useCompanyStore';
 
-export const ROLE_TO_DESK: Record<AgentRole, OfficeZone> = {
-  pm: 'desk_pm',
-  engineer: 'desk_engineer',
-  designer: 'desk_designer',
-  qa: 'desk_qa',
-};
 
 export interface SandboxCallbacks {
   getAgents: () => AgentProfile[];
@@ -174,104 +166,11 @@ export function createInitialSandboxSnapshot(): CompanySnapshot {
     workspaceConfigured: false,
   };
 
-  const agents: AgentProfile[] = [
-    {
-      id: 'pm',
-      name: 'Maya Chen',
-      title: 'Product Manager',
-      role: 'pm',
-      accentColor: '#a78bfa',
-      shirtColor: '#6d28d9',
-      hairColor: '#1f1a24',
-      skinTone: '#f2c6a0',
-      model: 'gemini-4-neon-medium',
-      effort: 'medium',
-      systemPrompt: 'Own roadmap, user stories, standups, and unblock Engineering, Design, and QA.',
-      conversationId: null,
-      visualState: 'IDLE',
-      targetZone: 'desk_pm',
-      currentTaskId: null,
-      statusDetail: 'Reviewing product roadmap',
-      activeTool: null,
-      collaboratingWith: null,
-      dailyRuns: 0,
-      maxDailyRuns: 30,
-      totalTokens: 0,
-      lastActiveAt: now,
-    },
-    {
-      id: 'engineer',
-      name: 'Liam Brooks',
-      title: 'Software Engineer',
-      role: 'engineer',
-      accentColor: '#38bdf8',
-      shirtColor: '#0284c7',
-      hairColor: '#3f2a1d',
-      skinTone: '#e8bc99',
-      model: 'gemini-4-neon-high',
-      effort: 'high',
-      systemPrompt: 'Architect and ship clean TypeScript/React/HTML code and hand off to QA.',
-      conversationId: null,
-      visualState: 'IDLE',
-      targetZone: 'desk_engineer',
-      currentTaskId: null,
-      statusDetail: 'Ready to ship code',
-      activeTool: null,
-      collaboratingWith: null,
-      dailyRuns: 0,
-      maxDailyRuns: 30,
-      totalTokens: 0,
-      lastActiveAt: now,
-    },
-    {
-      id: 'designer',
-      name: 'Sofia Rossi',
-      title: 'Product Designer',
-      role: 'designer',
-      accentColor: '#fb7185',
-      shirtColor: '#e11d48',
-      hairColor: '#5b2c1a',
-      skinTone: '#f5cfb2',
-      model: 'gemini-4-hydrogen-medium',
-      effort: 'medium',
-      systemPrompt: 'Design visual tokens, wireframes, and interactive UI polish.',
-      conversationId: null,
-      visualState: 'IDLE',
-      targetZone: 'desk_designer',
-      currentTaskId: null,
-      statusDetail: 'Sketching UI concepts',
-      activeTool: null,
-      collaboratingWith: null,
-      dailyRuns: 0,
-      maxDailyRuns: 30,
-      totalTokens: 0,
-      lastActiveAt: now,
-    },
-    {
-      id: 'qa',
-      name: 'Noah Kim',
-      title: 'QA Engineer',
-      role: 'qa',
-      accentColor: '#34d399',
-      shirtColor: '#059669',
-      hairColor: '#17171d',
-      skinTone: '#efc49e',
-      model: 'gemini-4-carbon-medium',
-      effort: 'medium',
-      systemPrompt: 'Verify deliverables, author test checklists, and surface edge-case regressions.',
-      conversationId: null,
-      visualState: 'IDLE',
-      targetZone: 'desk_qa',
-      currentTaskId: null,
-      statusDetail: 'Monitoring quality metrics',
-      activeTool: null,
-      collaboratingWith: null,
-      dailyRuns: 0,
-      maxDailyRuns: 30,
-      totalTokens: 0,
-      lastActiveAt: now,
-    },
-  ];
+  const taken = new Set<string>();
+  const agents: AgentProfile[] = COMPANY_TEMPLATES[0].employees.map((spec, i) => ({
+    ...buildAgentFromSpec(spec, i, taken, { model: 'gemini-4-neon-medium', effort: 'medium' }),
+    lastActiveAt: now,
+  }));
 
   const tasks: TaskItem[] = [
     {
@@ -410,104 +309,82 @@ export async function runSandboxShowcase(cb: SandboxCallbacks) {
     id: uid('act'),
     agentId: null,
     kind: 'ritual',
-    summary: 'Started 3D Office Animation Showcase',
+    summary: 'Started the office showcase',
     timestamp: new Date().toISOString(),
   });
 
-  cb.updateAgent('pm', {
-    visualState: 'TASK_RECEIVED',
-    targetZone: 'task_board',
-    statusDetail: 'Grabbing new sprint ticket!',
-  });
-  cb.updateAgent('engineer', {
+  const team = cb.getAgents();
+  if (team.length === 0) return;
+  const pm = findByStyle(team, 'pm')!;
+  const eng = findByStyle(team, 'engineer')!;
+  const des = findByStyle(team, 'designer')!;
+  const qa = findByStyle(team, 'qa')!;
+  const first = (a: AgentProfile) => a.name.split(' ')[0];
+
+  cb.updateAgent(pm.id, { visualState: 'TASK_RECEIVED', targetZone: 'task_board', statusDetail: 'Picking up a new task' });
+  cb.updateAgent(eng.id, {
     visualState: 'WORKING',
-    targetZone: 'desk_engineer',
-    statusDetail: 'Coding PulseBoard website',
+    targetZone: deskZone(eng.id),
+    statusDetail: 'Heads down building',
     activeTool: 'write_file',
   });
-  cb.updateAgent('designer', {
-    visualState: 'HAS_QUESTION',
-    targetZone: 'ceo_desk',
-    statusDetail: 'Waiting for CEO palette decision',
-  });
-  cb.updateAgent('qa', {
-    visualState: 'IDLE',
-    targetZone: 'coffee_lounge',
-    statusDetail: 'Grabbing espresso break',
-  });
+  cb.updateAgent(des.id, { visualState: 'HAS_QUESTION', targetZone: 'ceo_desk', statusDetail: 'Waiting on a decision from you' });
+  cb.updateAgent(qa.id, { visualState: 'IDLE', targetZone: 'coffee_lounge', statusDetail: 'Coffee break' });
 
   await sleep(3400);
 
-  cb.updateAgent('pm', {
+  cb.updateAgent(pm.id, {
     visualState: 'COLLABORATING',
     targetZone: 'meeting_room',
-    statusDetail: 'Syncing QA plan with Noah',
-    collaboratingWith: 'qa',
+    statusDetail: `Syncing with ${first(qa)}`,
+    collaboratingWith: qa.id,
   });
-  cb.updateAgent('qa', {
+  cb.updateAgent(qa.id, {
     visualState: 'COLLABORATING',
     targetZone: 'meeting_room',
-    statusDetail: 'Reviewing edge cases with Maya',
-    collaboratingWith: 'pm',
+    statusDetail: `Syncing with ${first(pm)}`,
+    collaboratingWith: pm.id,
   });
 
-  // Liam walks right up to the CEO desk carrying a physical 3D dossier!
-  const eng = cb.getAgents().find((a) => a.id === 'engineer');
-  if (eng) {
-    cb.addDelivery({
-      id: uid('del'),
-      taskId: null,
-      taskTitle: 'PulseBoard Interactive Build',
-      agentId: eng.id,
-      agentName: eng.name,
-      agentTitle: eng.title,
-      agentAccent: eng.accentColor,
-      agentShirtColor: eng.shirtColor,
-      summary: 'Interactive website prototype, SVG brand poster, and PRD ready in this 3D folder — drag the cover left to open!',
-      deliverablePaths: ['app/index.html', 'design/brand-poster.svg', 'docs/prd.md'],
-      deliveredAt: new Date().toISOString(),
-      opened: false,
-    });
-  }
-  cb.updateAgent('engineer', {
+  cb.addDelivery({
+    id: uid('del'),
+    taskId: null,
+    taskTitle: 'Showcase delivery',
+    agentId: eng.id,
+    agentName: eng.name,
+    agentTitle: eng.title,
+    agentAccent: eng.accentColor,
+    agentShirtColor: eng.shirtColor,
+    summary: 'A sample website, poster and plan — drag the folder cover to open it.',
+    deliverablePaths: ['app/index.html', 'design/brand-poster.svg', 'docs/prd.md'],
+    deliveredAt: new Date().toISOString(),
+    opened: false,
+  });
+  cb.updateAgent(eng.id, {
     visualState: 'DELIVERING',
     targetZone: 'ceo_desk',
-    statusDetail: 'Handing PulseBoard folder to CEO!',
+    statusDetail: 'Bringing you a finished folder',
     activeTool: null,
   });
-
-  cb.updateAgent('designer', {
-    visualState: 'THINKING',
-    targetZone: 'desk_designer',
-    statusDetail: 'Refining design tokens...',
-  });
+  cb.updateAgent(des.id, { visualState: 'THINKING', targetZone: deskZone(des.id), statusDetail: 'Refining the details...' });
 
   await sleep(5200);
 
-  cb.updateAgent('designer', {
-    visualState: 'TASK_FINISHED',
-    targetZone: 'desk_designer',
-    statusDetail: 'Design system complete!',
-  });
-  cb.updateAgent('pm', {
-    visualState: 'IDLE',
-    targetZone: 'desk_pm',
-    statusDetail: 'Reviewing product roadmap',
-    collaboratingWith: null,
-  });
-  cb.updateAgent('qa', {
+  cb.updateAgent(des.id, { visualState: 'TASK_FINISHED', targetZone: deskZone(des.id), statusDetail: 'Finished!' });
+  cb.updateAgent(pm.id, { visualState: 'IDLE', targetZone: deskZone(pm.id), statusDetail: 'Reviewing the plan', collaboratingWith: null });
+  cb.updateAgent(qa.id, {
     visualState: 'WORKING',
-    targetZone: 'desk_qa',
-    statusDetail: 'Running automated test suite',
+    targetZone: deskZone(qa.id),
+    statusDetail: 'Checking the latest work',
     activeTool: 'run_command',
   });
 
   await sleep(4500);
 
-  for (const role of ['pm', 'engineer', 'designer', 'qa'] as const) {
-    cb.updateAgent(role, {
+  for (const a of cb.getAgents()) {
+    cb.updateAgent(a.id, {
       visualState: 'IDLE',
-      targetZone: ROLE_TO_DESK[role],
+      targetZone: deskZone(a.id),
       statusDetail: 'Ready for next task',
       activeTool: null,
       collaboratingWith: null,
@@ -515,80 +392,85 @@ export async function runSandboxShowcase(cb: SandboxCallbacks) {
   }
 }
 
-export async function runSandboxStandup(cb: SandboxCallbacks) {
-  for (const a of cb.getAgents()) {
+const STANDUP_FOCUS: Record<AgentProfile['role'], string> = {
+  pm: 'Update the plan and priorities',
+  engineer: 'Build the next working piece',
+  designer: 'Design the next screen or visual',
+  qa: 'Review what was delivered yesterday',
+  writer: 'Draft the next piece of writing',
+  analyst: 'Research the open questions',
+  marketer: 'Plan the next promotion',
+  support: 'Clear the support and admin queue',
+};
+
+export async function runSandboxStandup(cb: SandboxCallbacks, mission: string) {
+  const team = cb.getAgents();
+  const lead = getLeadAgent(team);
+  if (!lead) return;
+  for (const a of team) {
     cb.updateAgent(a.id, {
       visualState: 'COLLABORATING',
       targetZone: 'meeting_room',
-      statusDetail: 'In Daily Standup huddle',
-      collaboratingWith: 'pm',
+      statusDetail: 'In the team meeting',
+      collaboratingWith: lead.id,
     });
   }
-  cb.pushStream('pm', { kind: 'thought', text: 'Gathering team around the Meeting Room table...' });
+  cb.pushStream(lead.id, { kind: 'thought', text: 'Gathering everyone in the meeting area...' });
   await sleep(2200);
 
-  cb.pushStream('pm', { kind: 'tool', toolName: 'list_dir', text: 'Inspecting sprint backlog & goals' });
+  cb.pushStream(lead.id, { kind: 'tool', toolName: 'list_dir', text: 'Looking over the board and goals' });
   await sleep(1400);
 
   const now = new Date().toISOString();
-  const newTasks: Array<{ title: string; desc: string; assignee: AgentRole; prio: TaskPriority }> = [
-    {
-      title: 'Design PulseBoard Timer Card Layout',
-      desc: 'Create clean visual card specs in design/timer-card.md.',
-      assignee: 'designer',
-      prio: 'high',
-    },
-    {
-      title: 'Implement Interactive Pomodoro Controls',
-      desc: 'Add start/pause/reset controls and session log in app/timer.ts.',
-      assignee: 'engineer',
-      prio: 'high',
-    },
-  ];
-  for (const nt of newTasks) {
+  const picks = team.filter((a) => a.id !== lead.id).slice(0, 3);
+  picks.forEach((p, i) =>
     cb.upsertTask({
       id: uid('task'),
-      title: nt.title,
-      description: nt.desc,
+      title: STANDUP_FOCUS[p.role],
+      description: `Move the mission forward: ${mission}`,
       status: 'assigned',
-      priority: nt.prio,
-      assigneeId: nt.assignee,
-      createdBy: 'pm',
+      priority: i === 0 ? 'high' : 'medium',
+      assigneeId: p.id,
+      createdBy: lead.id,
       parentTaskId: null,
       depth: 1,
       resultSummary: null,
       deliverablePaths: [],
       createdAt: now,
       updatedAt: now,
-    });
-  }
+    })
+  );
 
   cb.addMessage({
     id: uid('msg'),
-    fromId: 'pm',
-    fromName: 'Maya Chen',
+    fromId: lead.id,
+    fromName: lead.name,
     toId: null,
     channel: 'standup',
-    content: 'Daily Standup complete! Added focused sprint tasks for Sofia and Liam on the Kanban wall.',
+    content:
+      picks.length > 0
+        ? `Meeting done. Today: ${picks.map((p) => `${p.name.split(' ')[0]} — ${STANDUP_FOCUS[p.role].toLowerCase()}`).join('; ')}.`
+        : 'Meeting done — I will keep working through my own list today.',
     createdAt: now,
   });
 
-  cb.updateAgent('pm', {
+  cb.updateAgent(lead.id, {
     visualState: 'TASK_FINISHED',
-    targetZone: 'desk_pm',
-    statusDetail: 'Standup wrap-up posted!',
+    targetZone: deskZone(lead.id),
+    statusDetail: 'Posted the meeting notes',
     collaboratingWith: null,
   });
-  for (const role of ['engineer', 'designer', 'qa'] as const) {
-    cb.updateAgent(role, {
+  for (const a of team) {
+    if (a.id === lead.id) continue;
+    cb.updateAgent(a.id, {
       visualState: 'IDLE',
-      targetZone: ROLE_TO_DESK[role],
-      statusDetail: 'Back at desk after standup',
+      targetZone: deskZone(a.id),
+      statusDetail: 'Back at desk after the meeting',
       collaboratingWith: null,
     });
   }
   await sleep(3600);
-  cb.updateAgent('pm', { visualState: 'IDLE', statusDetail: 'Reviewing product roadmap' });
+  cb.updateAgent(lead.id, { visualState: 'IDLE', statusDetail: 'Reviewing the plan' });
 }
 
 export async function runSandboxTask(
@@ -596,26 +478,27 @@ export async function runSandboxTask(
   cb: SandboxCallbacks,
   ceoAnswer?: string
 ) {
-  const role = (task.assigneeId ?? 'pm') as AgentRole;
-  const agent = cb.getAgents().find((a) => a.id === role);
+  const agent =
+    cb.getAgents().find((a) => a.id === task.assigneeId) ?? getLeadAgent(cb.getAgents());
   if (!agent) return;
+  const id = agent.id;
 
   cb.upsertTask({ ...task, status: 'in_progress', updatedAt: new Date().toISOString() });
-  cb.updateAgent(role, {
+  cb.updateAgent(id, {
     visualState: 'TASK_RECEIVED',
     targetZone: 'task_board',
     currentTaskId: task.id,
     statusDetail: `Picking up: ${task.title}`,
   });
-  cb.pushStream(role, { kind: 'thought', text: `Picked up "${task.title}" from the Kanban board.` });
+  cb.pushStream(id, { kind: 'thought', text: `Picked up "${task.title}" from the Kanban board.` });
   await sleep(1600);
 
-  cb.updateAgent(role, {
+  cb.updateAgent(id, {
     visualState: 'THINKING',
-    targetZone: ROLE_TO_DESK[role],
+    targetZone: deskZone(id),
     statusDetail: `Planning: ${task.title}`,
   });
-  cb.pushStream(role, {
+  cb.pushStream(id, {
     kind: 'thought',
     text: ceoAnswer
       ? `Applying CEO decision: "${ceoAnswer}"`
@@ -623,19 +506,19 @@ export async function runSandboxTask(
   });
   await sleep(1300);
 
-  if (!ceoAnswer && (role === 'designer' || role === 'pm') && !task.resultSummary) {
+  if (!ceoAnswer && (agent.role === 'designer' || agent.role === 'pm') && !task.resultSummary) {
     const qText =
-      role === 'designer'
-        ? `Before finalizing "${task.title}", which visual theme should PulseBoard ship with?`
-        : `For "${task.title}", which MVP hero capability should we prioritize first?`;
+      agent.role === 'designer'
+        ? `Before I finish "${task.title}", which look should we go with?`
+        : `For "${task.title}", what matters most for the first version?`;
     const options =
-      role === 'designer'
-        ? ['Warm Studio Daylight', 'Midnight Focus Glass', 'Minimal Swiss Mono']
-        : ['Focus Timer + Daily Top 3', 'Async Team Standup Feed', 'Combined Focus + Presence Board'];
+      agent.role === 'designer'
+        ? ['Warm and friendly', 'Dark and focused', 'Clean and minimal']
+        : ['Ship something small quickly', 'Cover the most important need well', 'Explore options first'];
 
     const question: AgentQuestion = {
       id: uid('q'),
-      agentId: role,
+      agentId: id,
       taskId: task.id,
       question: qText,
       options,
@@ -652,32 +535,32 @@ export async function runSandboxTask(
       resultSummary: 'Waiting on CEO input before finalizing.',
       updatedAt: new Date().toISOString(),
     });
-    cb.updateAgent(role, {
+    cb.updateAgent(id, {
       visualState: 'HAS_QUESTION',
       targetZone: 'ceo_desk',
       statusDetail: `Question: ${qText.slice(0, 56)}`,
     });
-    cb.pushStream(role, { kind: 'delta', text: qText });
+    cb.pushStream(id, { kind: 'delta', text: qText });
     cb.setToast(`${agent.name} walked to the CEO Desk with a question!`);
     return;
   }
 
-  cb.updateAgent(role, {
+  cb.updateAgent(id, {
     visualState: 'WORKING',
-    targetZone: ROLE_TO_DESK[role],
+    targetZone: deskZone(id),
     activeTool: 'write_file',
     statusDetail: `Authoring deliverable for ${task.title}`,
   });
-  cb.pushStream(role, { kind: 'tool', toolName: 'write_file', text: `Writing deliverable for "${task.title}"` });
+  cb.pushStream(id, { kind: 'tool', toolName: 'write_file', text: `Writing deliverable for "${task.title}"` });
   await sleep(1700);
 
-  const folder = role === 'pm' ? 'docs' : role === 'engineer' ? 'app' : role === 'designer' ? 'design' : 'qa';
+  const folder = WORK_STYLES[agent.role].folder;
   const slug = task.title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 36);
-  const isWeb = role === 'engineer' && /prototype|timer|web|page|dashboard/i.test(task.title);
+  const isWeb = agent.role === 'engineer' && /prototype|timer|web|page|dashboard/i.test(task.title);
   const relPath = isWeb ? `${folder}/${slug || 'prototype'}.html` : `${folder}/${slug || 'deliverable'}.md`;
 
   if (isWeb) {
@@ -691,12 +574,12 @@ export async function runSandboxTask(
     );
   }
 
-  cb.updateAgent(role, {
+  cb.updateAgent(id, {
     visualState: 'WORKING',
     activeTool: 'run_command',
     statusDetail: 'Verifying deliverable...',
   });
-  cb.pushStream(role, { kind: 'tool', toolName: 'run_command', text: 'Validating formatting and links' });
+  cb.pushStream(id, { kind: 'tool', toolName: 'run_command', text: 'Validating formatting and links' });
   await sleep(1000);
 
   const summary = `Completed "${task.title}" and saved ${relPath}.`;
@@ -709,14 +592,14 @@ export async function runSandboxTask(
   });
   cb.addMessage({
     id: uid('msg'),
-    fromId: role,
+    fromId: id,
     fromName: agent.name,
     toId: null,
     channel: 'general',
     content: summary,
     createdAt: new Date().toISOString(),
   });
-  cb.pushStream(role, { kind: 'done', text: summary });
+  cb.pushStream(id, { kind: 'done', text: summary });
 
   // Hand-deliver the completed work to the CEO Desk!
   cb.addDelivery({
@@ -734,18 +617,18 @@ export async function runSandboxTask(
     opened: false,
   });
 
-  cb.updateAgent(role, {
+  cb.updateAgent(id, {
     visualState: 'DELIVERING',
     targetZone: 'ceo_desk',
     currentTaskId: null,
     activeTool: null,
     dailyRuns: agent.dailyRuns + 1,
     totalTokens: agent.totalTokens + 1180,
-    statusDetail: `Handing over ${relPath} to CEO`,
+    statusDetail: `Bringing ${relPath} to you`,
   });
   cb.addActivity({
     id: uid('act'),
-    agentId: role,
+    agentId: id,
     kind: 'delivery',
     summary: `${agent.name} walked to your desk with ${relPath}`,
     timestamp: new Date().toISOString(),
@@ -753,64 +636,64 @@ export async function runSandboxTask(
 
   // Gently leave folder on CEO desk after 14s if user hasn't taken it yet
   await sleep(14_000);
-  const current = cb.getAgents().find((a) => a.id === role);
+  const current = cb.getAgents().find((a) => a.id === id);
   if (current && current.visualState === 'DELIVERING') {
-    cb.updateAgent(role, {
+    cb.updateAgent(id, {
       visualState: 'IDLE',
-      targetZone: Math.random() < 0.35 ? 'coffee_lounge' : ROLE_TO_DESK[role],
-      statusDetail: 'Left dossier on CEO desk',
+      targetZone: Math.random() < 0.35 ? 'coffee_lounge' : deskZone(id),
+      statusDetail: 'Left the file on your desk',
     });
   }
 }
 
 export async function runSandboxChat(agentId: string, message: string, cb: SandboxCallbacks) {
-  const role = agentId as AgentRole;
-  const agent = cb.getAgents().find((a) => a.id === role);
+  const agent = cb.getAgents().find((a) => a.id === agentId);
   if (!agent) return;
+  const id = agent.id;
   const now = new Date().toISOString();
 
   cb.addMessage({
     id: uid('msg'),
     fromId: 'ceo',
     fromName: 'CEO (You)',
-    toId: role,
+    toId: id,
     channel: 'dm',
     content: message,
     createdAt: now,
   });
 
-  cb.updateAgent(role, {
+  cb.updateAgent(id, {
     visualState: 'THINKING',
-    targetZone: ROLE_TO_DESK[role],
-    statusDetail: 'Responding to CEO message',
+    targetZone: deskZone(id),
+    statusDetail: 'Replying to you',
   });
-  cb.pushStream(role, { kind: 'thought', text: `Reading CEO note: "${message.slice(0, 64)}"` });
+  cb.pushStream(id, { kind: 'thought', text: `Reading your message: "${message.slice(0, 64)}"` });
   await sleep(1200);
 
-  cb.updateAgent(role, {
+  cb.updateAgent(id, {
     visualState: 'WORKING',
     activeTool: 'agent_response',
     statusDetail: 'Drafting reply...',
   });
   await sleep(1000);
 
-  const reply = `Got it, boss! As ${agent.title}, I'm on "${message.slice(0, 80)}". (Connect your local Antigravity CLI bridge in the top bar for live agy execution!)`;
+  const reply = `Got it! As ${agent.title}, I'll take care of "${message.slice(0, 80)}". (This is a preview — install the desktop app or connect your computer to have me do real work.)`;
   cb.addMessage({
     id: uid('msg'),
-    fromId: role,
+    fromId: id,
     fromName: agent.name,
     toId: 'ceo',
     channel: 'dm',
     content: reply,
     createdAt: new Date().toISOString(),
   });
-  cb.pushStream(role, { kind: 'done', text: reply });
-  cb.updateAgent(role, {
+  cb.pushStream(id, { kind: 'done', text: reply });
+  cb.updateAgent(id, {
     visualState: 'TASK_FINISHED',
     activeTool: null,
-    statusDetail: 'Replied to CEO',
+    statusDetail: 'Replied to you',
   });
 
   await sleep(2600);
-  cb.updateAgent(role, { visualState: 'IDLE', statusDetail: 'Ready for next task' });
+  cb.updateAgent(id, { visualState: 'IDLE', statusDetail: 'Ready for next task' });
 }

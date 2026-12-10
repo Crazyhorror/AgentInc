@@ -1,8 +1,22 @@
 import { useEffect, useId, useState } from 'react';
-import { Check, Copy, Terminal, Unplug } from 'lucide-react';
-import type { AgentRole, TaskPriority } from '../../shared/types';
+import { Check, Copy, Play, Unplug, UsersRound } from 'lucide-react';
+import type { CompanySettings, RunnerMode, TaskPriority } from '../../shared/types';
+import { getLeadAgent } from '../../shared/company';
 import { useCompanyStore, type BridgeTestResult } from '../store/useCompanyStore';
 import { ModalDialog } from './ModalDialog';
+
+const PRIORITY_WORDS: Record<TaskPriority, string> = {
+  low: 'Whenever',
+  medium: 'Normal',
+  high: 'Soon',
+  urgent: 'Urgent',
+};
+
+const PERMISSION_OPTIONS: Array<{ id: CompanySettings['agyPermissionMode']; label: string; hint: string }> = [
+  { id: 'plan', label: 'Look only', hint: 'They can read files and plan, but not change anything.' },
+  { id: 'accept-edits', label: 'Edit files (recommended)', hint: 'They can create and edit files in the work folder.' },
+  { id: 'auto', label: 'Full access', hint: 'They can also run programs. Only use with folders you trust them with.' },
+];
 
 export function CompanyModals() {
   const {
@@ -15,38 +29,40 @@ export function CompanyModals() {
     agents,
     questions,
     settings,
+    agyAvailable,
+    claudeAvailable,
     createTask,
     answerQuestion,
     updateSettings,
     testBridgeConnection,
     connectBridge,
     disconnectBridge,
+    triggerShowcase,
     setToast,
   } = useCompanyStore();
 
-  // New Task form state
+  // New task form
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [assigneeId, setAssigneeId] = useState<AgentRole>('pm');
-  const [priority, setPriority] = useState<TaskPriority>('high');
+  const [assigneeId, setAssigneeId] = useState<string>('');
+  const [priority, setPriority] = useState<TaskPriority>('medium');
   const [startNow, setStartNow] = useState(true);
   const [submittingTask, setSubmittingTask] = useState(false);
 
-  // Question answer state
+  // Question answers
   const [answersById, setAnswersById] = useState<Record<string, string>>({});
   const [submittingQuestionId, setSubmittingQuestionId] = useState<string | null>(null);
 
-  // Settings form state
-  const [companyName, setCompanyName] = useState(settings?.companyName ?? 'AgentInc');
-  const [mission, setMission] = useState(settings?.mission ?? '');
-  const [heartbeatSeconds, setHeartbeatSeconds] = useState(settings?.heartbeatSeconds ?? 90);
+  // Settings form
+  const [runnerMode, setRunnerMode] = useState<RunnerMode>(settings?.runnerMode ?? 'demo');
+  const [heartbeatMinutes, setHeartbeatMinutes] = useState(Math.round((settings?.heartbeatSeconds ?? 90) / 60) || 2);
   const [dailyStandupTime, setDailyStandupTime] = useState(settings?.dailyStandupTime ?? '09:00');
-  const [agyPermissionMode, setAgyPermissionMode] = useState<'plan' | 'accept-edits' | 'auto'>(
+  const [permissionMode, setPermissionMode] = useState<CompanySettings['agyPermissionMode']>(
     settings?.agyPermissionMode ?? 'accept-edits'
   );
   const [maxDelegationDepth, setMaxDelegationDepth] = useState(settings?.maxDelegationDepth ?? 2);
 
-  // Connect Local Antigravity Bridge form state
+  // Connect form
   const [inputBridgeUrl, setInputBridgeUrl] = useState(bridgeUrl || 'http://localhost:3001');
   const [inputBridgeToken, setInputBridgeToken] = useState(bridgeToken || '');
   const [testingBridge, setTestingBridge] = useState(false);
@@ -57,8 +73,6 @@ export function CompanyModals() {
   const taskTitleId = useId();
   const taskDescId = useId();
   const startNowId = useId();
-  const companyNameId = useId();
-  const missionId = useId();
   const heartbeatId = useId();
   const standupId = useId();
   const depthId = useId();
@@ -67,14 +81,19 @@ export function CompanyModals() {
 
   useEffect(() => {
     if (settings) {
-      setCompanyName(settings.companyName);
-      setMission(settings.mission);
-      setHeartbeatSeconds(settings.heartbeatSeconds);
+      setRunnerMode(settings.runnerMode);
+      setHeartbeatMinutes(Math.max(1, Math.round(settings.heartbeatSeconds / 60)));
       setDailyStandupTime(settings.dailyStandupTime);
-      setAgyPermissionMode(settings.agyPermissionMode);
+      setPermissionMode(settings.agyPermissionMode);
       setMaxDelegationDepth(settings.maxDelegationDepth);
     }
   }, [settings, openModal]);
+
+  useEffect(() => {
+    if (openModal === 'new-task' && !agents.some((a) => a.id === assigneeId)) {
+      setAssigneeId(getLeadAgent(agents)?.id ?? '');
+    }
+  }, [openModal, agents, assigneeId]);
 
   useEffect(() => {
     if (openModal === 'connect') {
@@ -85,7 +104,7 @@ export function CompanyModals() {
   }, [openModal, bridgeUrl, bridgeToken]);
 
   const pendingQuestions = questions.filter((q) => q.status === 'pending');
-
+  const live = connectionMode === 'bridge';
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
   const bridgeCommand = `HOSTED_UI_URL=${currentOrigin} npm run bridge`;
 
@@ -95,7 +114,7 @@ export function CompanyModals() {
       setCopiedCmd(true);
       setTimeout(() => setCopiedCmd(false), 1800);
     } catch {
-      setToast('Copy failed — select the command text manually.');
+      setToast('Copy failed — select the command and copy it by hand.');
     }
   };
 
@@ -103,8 +122,7 @@ export function CompanyModals() {
     setTestingBridge(true);
     setBridgeTest(null);
     try {
-      const res = await testBridgeConnection(inputBridgeUrl, inputBridgeToken);
-      setBridgeTest(res);
+      setBridgeTest(await testBridgeConnection(inputBridgeUrl, inputBridgeToken));
     } finally {
       setTestingBridge(false);
     }
@@ -124,7 +142,7 @@ export function CompanyModals() {
         agyAvailable: false,
         claudeAvailable: false,
         modelCount: 0,
-        message: err instanceof Error ? err.message : 'Failed to connect to bridge.',
+        message: err instanceof Error ? err.message : 'Could not connect.',
       });
     } finally {
       setConnectingBridge(false);
@@ -147,7 +165,7 @@ export function CompanyModals() {
       setDescription('');
       setOpenModal(null);
     } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Failed to create task');
+      setToast(err instanceof Error ? err.message : 'Could not create the task');
     } finally {
       setSubmittingTask(false);
     }
@@ -160,11 +178,9 @@ export function CompanyModals() {
     try {
       await answerQuestion(questionId, val);
       setAnswersById((prev) => ({ ...prev, [questionId]: '' }));
-      if (pendingQuestions.length <= 1) {
-        setOpenModal(null);
-      }
+      if (pendingQuestions.length <= 1) setOpenModal(null);
     } catch (err) {
-      setToast(err instanceof Error ? err.message : 'Failed to answer question');
+      setToast(err instanceof Error ? err.message : 'Could not send your answer');
     } finally {
       setSubmittingQuestionId(null);
     }
@@ -172,46 +188,61 @@ export function CompanyModals() {
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateSettings({
-      companyName: companyName.trim() || 'AgentInc',
-      mission: mission.trim(),
-      heartbeatSeconds: Math.max(20, Number(heartbeatSeconds) || 90),
+    const patch: Partial<CompanySettings> = {
+      heartbeatSeconds: Math.max(1, Number(heartbeatMinutes) || 2) * 60,
       dailyStandupTime,
-      agyPermissionMode,
+      agyPermissionMode: permissionMode,
       maxDelegationDepth: Math.max(1, Math.min(5, Number(maxDelegationDepth) || 2)),
-    });
-    setToast('Company settings updated');
-    setOpenModal(null);
+    };
+    if (live && runnerMode !== settings?.runnerMode) patch.runnerMode = runnerMode;
+    try {
+      await updateSettings(patch);
+      setToast('Settings saved');
+      setOpenModal(null);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Could not save settings');
+    }
   };
+
+  const engines: Array<{ id: RunnerMode; label: string; hint: string; available: boolean }> = [
+    {
+      id: 'claude',
+      label: 'Claude',
+      hint: claudeAvailable ? 'Real work, using your Claude account on this computer.' : 'Install and sign in to Claude Code to use this.',
+      available: live && claudeAvailable,
+    },
+    {
+      id: 'agy',
+      label: 'Antigravity',
+      hint: agyAvailable ? 'Real work, using your Google Antigravity account.' : 'Install and sign in to the agy tool to use this.',
+      available: live && agyAvailable,
+    },
+    {
+      id: 'demo',
+      label: 'Preview mode',
+      hint: 'Pretend work for trying things out. Free and instant, but nothing real gets made.',
+      available: true,
+    },
+  ];
 
   return (
     <>
-      {/* ==================== CONNECT LOCAL ANTIGRAVITY DIALOG ==================== */}
+      {/* ==================== CONNECT TO THIS COMPUTER ==================== */}
       <ModalDialog
         open={openModal === 'connect'}
         onClose={() => setOpenModal(null)}
-        kicker="LOCAL COMPANION BRIDGE"
-        title="Connect Your Local CLI Bridge"
-        subtitle="Run AgentInc on your own Claude Code (claude) or Google Antigravity (agy) account privately — your credentials and local workspace stay on your machine."
+        title="Connect to your computer"
+        subtitle="Your team does real work through a small helper running on your computer. Your files and accounts never leave it."
       >
         <div className="bridge-modal-body">
           <div className="bridge-step-box">
-            <div className="bridge-step-title">
-              <Terminal size={14} />
-              <span>Step 1 · Start the local companion bridge on your computer</span>
-            </div>
             <p className="bridge-help-text">
-              Make sure you are signed into <code>claude</code> or <code>agy</code> locally, then start the
-              AgentInc companion bridge. It prints your one-time <strong>Pairing Token</strong> and an auto-pair URL:
+              <strong>1.</strong> If you use the AgentInc desktop app, this is already done for you. Otherwise, open a
+              terminal in the AgentInc folder and run:
             </p>
             <div className="cmd-copy-row">
               <code>{bridgeCommand}</code>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Copy bridge command"
-                onClick={() => void handleCopyCommand()}
-              >
+              <button type="button" className="icon-btn" aria-label="Copy command" onClick={() => void handleCopyCommand()}>
                 {copiedCmd ? <Check size={14} /> : <Copy size={14} />}
               </button>
             </div>
@@ -219,10 +250,9 @@ export function CompanyModals() {
 
           <form className="studio-form" onSubmit={(e) => void handleConnectBridge(e)}>
             <div className="field">
-              <label htmlFor={bridgeUrlId}>Step 2 · Local Bridge (or Cloudflare Tunnel) URL</label>
+              <label htmlFor={bridgeUrlId}>2. Helper address</label>
               <input
                 id={bridgeUrlId}
-                name="bridgeUrl"
                 type="url"
                 required
                 autoCorrect="off"
@@ -233,19 +263,16 @@ export function CompanyModals() {
                 onChange={(e) => setInputBridgeUrl(e.target.value)}
               />
             </div>
-
             <div className="field">
               <label htmlFor={bridgeTokenId}>
-                Pairing Token <span className="muted-count">(from bridge terminal)</span>
+                Pairing code <span className="muted-count">(shown in the terminal)</span>
               </label>
               <input
                 id={bridgeTokenId}
-                name="bridgeToken"
                 type="text"
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                placeholder="agy_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
                 value={inputBridgeToken}
                 onChange={(e) => setInputBridgeToken(e.target.value)}
               />
@@ -255,13 +282,7 @@ export function CompanyModals() {
               <div
                 role="status"
                 aria-live="polite"
-                className={`bridge-status-banner ${
-                  bridgeTest?.authorized
-                    ? 'ok'
-                    : bridgeTest?.reachable
-                      ? 'warn'
-                      : 'err'
-                }`}
+                className={`bridge-status-banner ${bridgeTest?.authorized ? 'ok' : bridgeTest?.reachable ? 'warn' : 'err'}`}
               >
                 {bridgeTest ? bridgeTest.message : bridgeError}
               </div>
@@ -269,7 +290,7 @@ export function CompanyModals() {
 
             <div className="dialog-actions spread">
               <div>
-                {connectionMode === 'bridge' && (
+                {live && (
                   <button
                     type="button"
                     className="pill-btn"
@@ -284,16 +305,11 @@ export function CompanyModals() {
                 )}
               </div>
               <div className="dialog-actions-right">
-                <button
-                  type="button"
-                  className="pill-btn"
-                  disabled={testingBridge}
-                  onClick={() => void handleTestBridge()}
-                >
-                  {testingBridge ? 'Testing...' : 'Test Connection'}
+                <button type="button" className="pill-btn" disabled={testingBridge} onClick={() => void handleTestBridge()}>
+                  {testingBridge ? 'Checking…' : 'Check'}
                 </button>
                 <button type="submit" className="pill-btn primary" disabled={connectingBridge}>
-                  {connectingBridge ? 'Connecting...' : 'Connect & Sync'}
+                  {connectingBridge ? 'Connecting…' : 'Connect'}
                 </button>
               </div>
             </div>
@@ -301,59 +317,57 @@ export function CompanyModals() {
         </div>
       </ModalDialog>
 
-      {/* ==================== CREATE TASK DIALOG ==================== */}
+      {/* ==================== NEW TASK ==================== */}
       <ModalDialog
         open={openModal === 'new-task'}
         onClose={() => setOpenModal(null)}
-        kicker="WORK ORDER BRIEF"
-        title="Assign New Studio Brief"
-        subtitle="The assigned employee will walk to the Kanban wall, complete the brief, and hand-deliver the 3D folder right to your desk."
+        title="New task"
+        subtitle="Describe what you want in plain words. The person you pick will do it and bring the result to your desk."
       >
         <form className="studio-form" onSubmit={(e) => void handleCreateTask(e)}>
           <div className="field">
-            <label htmlFor={taskTitleId}>
-              Task Title <span aria-hidden="true">*</span>
-            </label>
+            <label htmlFor={taskTitleId}>What needs doing?</label>
             <input
               id={taskTitleId}
-              name="title"
               type="text"
               required
               minLength={3}
+              maxLength={200}
               autoFocus
-              placeholder="e.g., Build interactive onboarding checklist"
+              placeholder="e.g. Write a welcome email for new customers"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
           </div>
 
           <div className="field">
-            <label htmlFor={taskDescId}>Details &amp; Acceptance Criteria</label>
+            <label htmlFor={taskDescId}>
+              Details <span className="muted-count">(optional)</span>
+            </label>
             <textarea
               id={taskDescId}
-              name="description"
               rows={3}
-              placeholder="Describe what file(s) or outcome you expect inside company-workspace/..."
+              placeholder="Anything that helps: who it's for, the tone, examples, where to save it…"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
           </div>
 
           <fieldset className="radio-fieldset">
-            <legend>Assign Employee</legend>
+            <legend>Who should do it?</legend>
             <div className="radio-grid">
               {agents.map((a) => (
-                <label key={a.id} className={`radio-card ${assigneeId === a.role ? 'checked' : ''}`}>
+                <label key={a.id} className={`radio-card ${assigneeId === a.id ? 'checked' : ''}`}>
                   <input
                     type="radio"
                     name="assigneeId"
-                    value={a.role}
-                    checked={assigneeId === a.role}
-                    onChange={() => setAssigneeId(a.role)}
+                    value={a.id}
+                    checked={assigneeId === a.id}
+                    onChange={() => setAssigneeId(a.id)}
                   />
                   <span className="dot" style={{ backgroundColor: a.accentColor }} />
                   <span>
-                    <strong>{a.name.split(' ')[0]}</strong> · {a.role.toUpperCase()}
+                    <strong>{a.name.split(' ')[0]}</strong> · {a.title}
                   </span>
                 </label>
               ))}
@@ -361,59 +375,43 @@ export function CompanyModals() {
           </fieldset>
 
           <fieldset className="radio-fieldset">
-            <legend>Priority</legend>
+            <legend>How soon?</legend>
             <div className="radio-row">
               {(['low', 'medium', 'high', 'urgent'] as const).map((p) => (
                 <label key={p} className={`radio-pill ${priority === p ? 'checked' : ''}`}>
-                  <input
-                    type="radio"
-                    name="priority"
-                    value={p}
-                    checked={priority === p}
-                    onChange={() => setPriority(p)}
-                  />
-                  <span>{p}</span>
+                  <input type="radio" name="priority" value={p} checked={priority === p} onChange={() => setPriority(p)} />
+                  <span>{PRIORITY_WORDS[p]}</span>
                 </label>
               ))}
             </div>
           </fieldset>
 
           <div className="checkbox-row">
-            <input
-              id={startNowId}
-              name="startNow"
-              type="checkbox"
-              checked={startNow}
-              onChange={(e) => setStartNow(e.target.checked)}
-            />
-            <label htmlFor={startNowId}>Start immediately (wake agent &amp; walk to Kanban board)</label>
+            <input id={startNowId} type="checkbox" checked={startNow} onChange={(e) => setStartNow(e.target.checked)} />
+            <label htmlFor={startNowId}>Start right away</label>
           </div>
 
           <div className="dialog-actions">
             <button type="button" className="pill-btn" onClick={() => setOpenModal(null)}>
               Cancel
             </button>
-            <button type="submit" className="pill-btn primary" disabled={submittingTask}>
-              {submittingTask ? 'Dispatching...' : 'Create & Dispatch'}
+            <button type="submit" className="pill-btn primary" disabled={submittingTask || !assigneeId}>
+              {submittingTask ? 'Adding…' : startNow ? 'Add and start' : 'Add task'}
             </button>
           </div>
         </form>
       </ModalDialog>
 
-      {/* ==================== CEO QUESTIONS DIALOG ==================== */}
+      {/* ==================== QUESTIONS ==================== */}
       <ModalDialog
         open={openModal === 'questions'}
         onClose={() => setOpenModal(null)}
-        kicker="EXECUTIVE DECISION TRAY"
-        title="CEO Decision Inbox"
-        subtitle="Employees waiting at your desk will immediately resume their Antigravity conversation once you reply."
+        title="Questions for you"
+        subtitle="Your team stops and asks when they need a decision. Pick an option or write your own answer, and they'll carry on."
       >
         {pendingQuestions.length === 0 ? (
           <div className="empty-modal-state">
-            <p>
-              No pending questions right now! When an employee needs a product, design, or technical call, they will
-              walk to the CEO desk and wave with a ? badge.
-            </p>
+            <p>No questions right now. When someone needs you, they'll walk to your desk and this button will light up.</p>
           </div>
         ) : (
           <div className="question-stack">
@@ -424,11 +422,9 @@ export function CompanyModals() {
                 <section key={q.id} className="question-card">
                   <div className="question-meta">
                     <span className="dot" style={{ backgroundColor: agent?.accentColor ?? '#fbbf24' }} />
-                    <strong>{agent?.name ?? q.agentId}</strong>
-                    <span className="muted-count">({agent?.title})</span>
-                    <span className={`prio-pill prio-${q.urgency === 'high' ? 'urgent' : 'medium'}`}>
-                      {q.urgency}
-                    </span>
+                    <strong>{agent?.name ?? 'Former teammate'}</strong>
+                    {agent && <span className="muted-count">{agent.title}</span>}
+                    {q.urgency === 'high' && <span className="prio-pill prio-urgent">Urgent</span>}
                   </div>
                   <p className="question-text">{q.question}</p>
 
@@ -456,26 +452,17 @@ export function CompanyModals() {
                     }}
                   >
                     <label htmlFor={`reply-${q.id}`} className="visually-hidden">
-                      Custom answer for {agent?.name ?? q.agentId}
+                      Your answer to {agent?.name ?? 'this question'}
                     </label>
                     <input
                       id={`reply-${q.id}`}
                       type="text"
-                      placeholder="Or type a custom decision for your employee..."
+                      placeholder="Or write your own answer…"
                       value={customVal}
-                      onChange={(e) =>
-                        setAnswersById((prev) => ({ ...prev, [q.id]: e.target.value }))
-                      }
-                      onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing) return;
-                      }}
+                      onChange={(e) => setAnswersById((prev) => ({ ...prev, [q.id]: e.target.value }))}
                     />
-                    <button
-                      type="submit"
-                      className="pill-btn primary"
-                      disabled={!customVal.trim() || submittingQuestionId === q.id}
-                    >
-                      Reply &amp; Resume
+                    <button type="submit" className="pill-btn primary" disabled={!customVal.trim() || submittingQuestionId === q.id}>
+                      Send
                     </button>
                   </form>
                 </section>
@@ -485,58 +472,64 @@ export function CompanyModals() {
         )}
       </ModalDialog>
 
-      {/* ==================== COMPANY SETTINGS DIALOG ==================== */}
+      {/* ==================== SETTINGS ==================== */}
       <ModalDialog
         open={openModal === 'settings'}
         onClose={() => setOpenModal(null)}
-        kicker="STUDIO CHARTER & SCHEDULE"
-        title="Startup & CLI Settings"
-        subtitle="Configure your studio mission, proactive cadence, and CLI execution guardrails (Claude Code / Antigravity)."
+        title="Settings"
+        subtitle="How your team runs and what they're allowed to do."
       >
         <form className="studio-form" onSubmit={(e) => void handleSaveSettings(e)}>
-          <div className="field">
-            <label htmlFor={companyNameId}>Company Name</label>
-            <input
-              id={companyNameId}
-              name="companyName"
-              type="text"
-              required
-              value={companyName}
-              onChange={(e) => setCompanyName(e.target.value)}
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor={missionId}>Startup Mission &amp; Product Goal</label>
-            <textarea
-              id={missionId}
-              name="mission"
-              rows={3}
-              required
-              value={mission}
-              onChange={(e) => setMission(e.target.value)}
-            />
-          </div>
-
           <fieldset className="radio-fieldset">
-            <legend>CLI Permission Mode (Claude Code / Antigravity)</legend>
-            <div className="radio-row">
-              {(
-                [
-                  { id: 'plan', label: 'Plan (Read-only)' },
-                  { id: 'accept-edits', label: 'Accept Edits (Recommended)' },
-                  { id: 'auto', label: 'Auto (Full Sandbox)' },
-                ] as const
-              ).map((opt) => (
-                <label key={opt.id} className={`radio-pill ${agyPermissionMode === opt.id ? 'checked' : ''}`}>
+            <legend>Who does the work</legend>
+            <div className="choice-stack">
+              {engines.map((eng) => (
+                <label
+                  key={eng.id}
+                  className={`choice-card ${runnerMode === eng.id ? 'checked' : ''} ${eng.available ? '' : 'disabled'}`}
+                >
                   <input
                     type="radio"
-                    name="agyPermissionMode"
-                    value={opt.id}
-                    checked={agyPermissionMode === opt.id}
-                    onChange={() => setAgyPermissionMode(opt.id)}
+                    name="runnerMode"
+                    value={eng.id}
+                    disabled={!eng.available}
+                    checked={runnerMode === eng.id}
+                    onChange={() => setRunnerMode(eng.id)}
                   />
-                  <span>{opt.label}</span>
+                  <span>
+                    <strong>{eng.label}</strong>
+                    <small>{eng.hint}</small>
+                  </span>
+                </label>
+              ))}
+            </div>
+            {!live && (
+              <p className="field-note">
+                You're in preview mode in the browser.{' '}
+                <button type="button" className="link-btn" onClick={() => setOpenModal('connect')}>
+                  Connect to your computer
+                </button>{' '}
+                to use Claude or Antigravity.
+              </p>
+            )}
+          </fieldset>
+
+          <fieldset className="radio-fieldset">
+            <legend>What they're allowed to do in your folder</legend>
+            <div className="choice-stack">
+              {PERMISSION_OPTIONS.map((opt) => (
+                <label key={opt.id} className={`choice-card ${permissionMode === opt.id ? 'checked' : ''}`}>
+                  <input
+                    type="radio"
+                    name="permissionMode"
+                    value={opt.id}
+                    checked={permissionMode === opt.id}
+                    onChange={() => setPermissionMode(opt.id)}
+                  />
+                  <span>
+                    <strong>{opt.label}</strong>
+                    <small>{opt.hint}</small>
+                  </span>
                 </label>
               ))}
             </div>
@@ -544,41 +537,56 @@ export function CompanyModals() {
 
           <div className="two-col">
             <div className="field">
-              <label htmlFor={standupId}>Daily Standup Time</label>
-              <input
-                id={standupId}
-                name="dailyStandupTime"
-                type="time"
-                value={dailyStandupTime}
-                onChange={(e) => setDailyStandupTime(e.target.value)}
-              />
+              <label htmlFor={standupId}>Daily team meeting at</label>
+              <input id={standupId} type="time" value={dailyStandupTime} onChange={(e) => setDailyStandupTime(e.target.value)} />
             </div>
-
             <div className="field">
-              <label htmlFor={heartbeatId}>Heartbeat Interval (sec)</label>
+              <label htmlFor={heartbeatId}>When working on their own, check in every (minutes)</label>
               <input
                 id={heartbeatId}
-                name="heartbeatSeconds"
-                type="text"
-                inputMode="numeric"
-                pattern="\d+"
-                value={String(heartbeatSeconds)}
-                onChange={(e) => setHeartbeatSeconds(Number(e.target.value.replace(/\D/g, '')) || 0)}
+                type="number"
+                min={1}
+                max={240}
+                value={heartbeatMinutes}
+                onChange={(e) => setHeartbeatMinutes(Number(e.target.value))}
               />
             </div>
           </div>
 
           <div className="field">
-            <label htmlFor={depthId}>Max Proactive Delegation Depth (1–5)</label>
+            <label htmlFor={depthId}>How many times work can be passed on without you (1–5)</label>
             <input
               id={depthId}
-              name="maxDelegationDepth"
-              type="text"
-              inputMode="numeric"
-              pattern="[1-5]"
-              value={String(maxDelegationDepth)}
-              onChange={(e) => setMaxDelegationDepth(Number(e.target.value.replace(/\D/g, '')) || 1)}
+              type="number"
+              min={1}
+              max={5}
+              value={maxDelegationDepth}
+              onChange={(e) => setMaxDelegationDepth(Number(e.target.value))}
             />
+          </div>
+
+          <div className="settings-links">
+            <button type="button" className="pill-btn" onClick={() => setOpenModal('company')}>
+              <UsersRound size={14} />
+              <span>Company name, goal &amp; team</span>
+            </button>
+            <button
+              type="button"
+              className="pill-btn"
+              onClick={() => {
+                setOpenModal(null);
+                void triggerShowcase();
+              }}
+            >
+              <Play size={13} />
+              <span>Play the office demo</span>
+            </button>
+            {live ? (
+              <button type="button" className="pill-btn" onClick={() => setOpenModal('connect')}>
+                <Unplug size={14} />
+                <span>Connection</span>
+              </button>
+            ) : null}
           </div>
 
           <div className="dialog-actions">
@@ -586,7 +594,7 @@ export function CompanyModals() {
               Cancel
             </button>
             <button type="submit" className="pill-btn primary">
-              Save Changes
+              Save
             </button>
           </div>
         </form>

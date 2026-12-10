@@ -15,8 +15,8 @@ Both live CLI runners enforce [server/schemas/agent-turn.schema.json](../server/
 - `summary`: 1–3 sentence summary
 - `deliverable_paths`: relative workspace paths created/updated
 - `question`: `{ text, options, urgency }` or `null` (when `needs_input`)
-- `proposed_tasks`: delegated tasks `{ title, description, assignee_role, priority }`
-- `messages`: `{ to_role: 'pm' | 'engineer' | 'designer' | 'qa' | 'all', content }`
+- `proposed_tasks`: delegated tasks `{ title, description, assignee_id, priority }` — `assignee_id` is a teammate id from the roster in the prompt header; the orchestrator resolves unknown values by name, then work style, then falls back to the lead.
+- `messages`: `{ to_id: <teammate id> | 'all', content }` (old `assignee_role` / `to_role` outputs are still accepted by `coerceStructuredResult`).
 
 [server/turnUtils.ts](../server/turnUtils.ts) exports `AGENT_TURN_SCHEMA_PATH` and `coerceStructuredResult(raw, fallbackText)` so both `agyRunner` and `claudeRunner` parse/validate output identically.
 

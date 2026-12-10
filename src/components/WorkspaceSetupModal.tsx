@@ -196,7 +196,7 @@ export function WorkspaceSetupModal({ open, required, onClose }: WorkspaceSetupM
               {required ? 'Select Your Local Office Workspace' : 'Switch Local Workspace Folder'}
             </h1>
             <p className="dialog-subtitle">
-              Choose the local folder on your computer where Maya, Liam, Sofia, and Noah will read, build, and hand over deliverables.
+              Choose the folder on your computer where your team will read files and save their work.
             </p>
           </div>
         </div>
@@ -412,9 +412,9 @@ export function WorkspaceSetupModal({ open, required, onClose }: WorkspaceSetupM
                 <Sparkles size={22} />
               </div>
               <div className="choice-copy">
-                <strong>Start with Built-in Sample Studio Folder</strong>
+                <strong>Use sample files</strong>
                 <p>
-                  Explore immediately with a pre-loaded PulseBoard website, SVG mockup, PRD document, and TypeScript code files.
+                  Try things out with a few sample files already in place. Nothing on your computer is touched.
                 </p>
               </div>
               <span className="choice-cta">Use Sample →</span>

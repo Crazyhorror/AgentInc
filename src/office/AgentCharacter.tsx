@@ -2,10 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { AgentProfile } from '../../shared/types';
-import { findOfficePath, getZoneSlot, type Vec2 } from './navigation';
+import { findOfficePath, getZoneSlot, type OfficeLayout, type Vec2 } from './navigation';
 
 interface AgentCharacterProps {
   agent: AgentProfile;
+  /** Position in the roster; picks this employee's desk and their spot in shared areas. */
+  slotIndex: number;
+  layout: OfficeLayout;
   isSelected: boolean;
   onSelect: (agentId: string) => void;
   onQuestionClick: (agentId: string) => void;
@@ -69,6 +72,8 @@ function shortestAngleDiff(from: number, to: number): number {
 
 export function AgentCharacter({
   agent,
+  slotIndex,
+  layout,
   isSelected,
   onSelect,
   onQuestionClick,
@@ -76,7 +81,8 @@ export function AgentCharacter({
   onDeliveryArrived,
   onPositionReport,
 }: AgentCharacterProps) {
-  const initialSlot = useMemo(() => getZoneSlot(agent.targetZone, agent.role), [agent.role]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only the spawn point; movement is handled below
+  const initialSlot = useMemo(() => getZoneSlot(agent.targetZone, slotIndex, layout), []);
   const rootRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
@@ -104,23 +110,22 @@ export function AgentCharacter({
 
   // Recompute A* path whenever targetZone changes
   useEffect(() => {
-    const slot = getZoneSlot(agent.targetZone, agent.role);
+    const slot = getZoneSlot(agent.targetZone, slotIndex, layout);
     targetSlotRef.current = slot;
     const dist = Math.hypot(slot.x - posRef.current.x, slot.z - posRef.current.z);
     if (dist > 0.12) {
-      pathRef.current = findOfficePath(posRef.current, { x: slot.x, z: slot.z });
+      pathRef.current = findOfficePath(posRef.current, { x: slot.x, z: slot.z }, layout.count);
       isMovingRef.current = true;
     } else {
       pathRef.current = [];
       isMovingRef.current = false;
     }
-  }, [agent.targetZone, agent.role]);
+  }, [agent.targetZone, slotIndex, layout]);
 
   useFrame(({ clock }, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
     const t = clock.getElapsedTime();
-    const phaseOffset =
-      agent.role === 'pm' ? 0 : agent.role === 'engineer' ? 1.4 : agent.role === 'designer' ? 2.7 : 4.1;
+    const phaseOffset = slotIndex * 1.37;
     const st = t + phaseOffset;
 
     // 1. Follow A* waypoints smoothly
