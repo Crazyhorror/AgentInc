@@ -52,6 +52,7 @@ export class CompanyOrchestrator {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private standupCheckTimer: ReturnType<typeof setInterval> | null = null;
   private lastStandupDate: string | null = null;
+  private lastHeartbeatSignature: string | null = null;
 
   constructor(store: CompanyStore) {
     this.store = store;
@@ -384,6 +385,11 @@ export class CompanyOrchestrator {
     return act;
   }
 
+  private resetRunsIfNewDay() {
+    if (!this.store.resetDailyRunsIfNewDay()) return;
+    for (const agent of this.store.getAgents()) this.broadcast({ type: 'agent_updated', payload: agent });
+  }
+
   private setAgentState(agentId: string, patch: Partial<AgentProfile>): AgentProfile | null {
     const updated = this.store.updateAgent(agentId, {
       ...patch,
@@ -612,7 +618,8 @@ export class CompanyOrchestrator {
     if (this.busyAgents.has(agentId)) {
       throw new Error(`${agent.name} is currently busy with another task.`);
     }
-    if (agent.dailyRuns >= agent.maxDailyRuns) {
+    this.resetRunsIfNewDay();
+    if ((this.store.getAgent(agentId) ?? agent).dailyRuns >= agent.maxDailyRuns) {
       throw new Error(`${agent.name} reached their daily run budget (${agent.maxDailyRuns}).`);
     }
 
@@ -806,8 +813,18 @@ export class CompanyOrchestrator {
     const dispatched = this.dispatchPendingTasks(specificAgentId);
     if (dispatched > 0) return;
 
+    // Skip the paid scan when nothing changed since the last one: it would find the same thing.
+    const signature = JSON.stringify([
+      this.store.getTasks().map((t) => `${t.id}:${t.status}`),
+      this.listWorkspaceFiles().map((f) => `${f.path}:${f.updatedAt}`),
+    ]);
+    if (!specificAgentId && signature === this.lastHeartbeatSignature) return;
+    this.lastHeartbeatSignature = signature;
+
     // Otherwise pick an idle employee to do a lightweight proactive scan
-    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+    this.resetRunsIfNewDay();
+    const picked = candidates[Math.floor(Math.random() * candidates.length)];
+    const chosen = this.store.getAgent(picked.id) ?? picked;
     if (chosen.dailyRuns >= chosen.maxDailyRuns || this.busyAgents.has(chosen.id)) return;
 
     this.busyAgents.add(chosen.id);
@@ -1099,6 +1116,7 @@ export class CompanyOrchestrator {
               workspaceDir,
               permissionMode: settings.agyPermissionMode,
               callbacks,
+              resume: Boolean(isResume || replyToCeo),
             })
           : await runDemoTurn({
               agent,
@@ -1374,8 +1392,9 @@ export class CompanyOrchestrator {
 
   private buildContextHeader(agent: AgentProfile): string {
     const settings = this.store.getSettings();
-    const tasks = this.store.getTasks().slice(0, 12);
+    const tasks = this.store.getTasks().filter((t) => t.status !== 'done').slice(0, 12);
     const recentMsgs = this.store.getMessages(8);
+    const clip = (text: string) => (text.length > 240 ? `${text.slice(0, 240)}…` : text);
     const files = this.listWorkspaceFiles().slice(0, 20);
 
     return [
@@ -1398,7 +1417,7 @@ export class CompanyOrchestrator {
       '',
       '## Recent Team Chat',
       recentMsgs.length > 0
-        ? recentMsgs.map((m) => `- ${m.fromName}: ${m.content}`).join('\n')
+        ? recentMsgs.map((m) => `- ${m.fromName}: ${clip(m.content)}`).join('\n')
         : '(no messages yet)',
       '',
       '## How to work',
@@ -1407,6 +1426,15 @@ export class CompanyOrchestrator {
       '- If your work leads naturally to a follow-up for a teammate, add it to proposed_tasks with their id.',
       '- If you need a decision from the CEO, set status to "needs_input" and ask one clear question with 2–4 options.',
       '- Always finish with the required structured JSON response.',
+      '',
+      '## Work efficiently (every step uses the company plan)',
+      '- Do only what the task asks. No extras, rewrites or "nice to have" work.',
+      '- Find before you read: use Glob/Grep to locate what you need, then read only those files (or the relevant lines of large ones). Never read the whole workspace.',
+      '- Do not re-read a file you already read or just wrote in this turn.',
+      '- Change files with small Edit calls instead of rewriting whole files.',
+      '- Keep command output short (e.g. pipe to head/tail). Do not install packages unless the task needs them.',
+      '- Stop as soon as the task is done. Keep the summary to 1–3 short sentences.',
+      '- Propose a task only when it clearly matters for the mission, and never one already on the board.',
     ].join('\n');
   }
 
@@ -1470,7 +1498,9 @@ export class CompanyOrchestrator {
       void this.triggerProactiveHeartbeat().catch(() => {});
     }, intervalMs);
 
+    this.resetRunsIfNewDay();
     this.standupCheckTimer = setInterval(() => {
+      this.resetRunsIfNewDay();
       const current = this.store.getSettings();
       if (!current.autopilotEnabled) return;
       const now = new Date();

@@ -261,6 +261,20 @@ export class CompanyStore {
     return merged;
   }
 
+  /** Zeroes every agent's run counter once per local calendar day. Returns true when it reset. */
+  resetDailyRunsIfNewDay(now = new Date()): boolean {
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get('runs_reset_date') as
+      | { value: string }
+      | undefined;
+    if (row?.value === today) return false;
+    this.db.exec('UPDATE agents SET daily_runs = 0');
+    this.db
+      .prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+      .run('runs_reset_date', today);
+    return true;
+  }
+
   getRecentWorkspaces(): string[] {
     const row = this.db
       .prepare('SELECT value FROM settings WHERE key = ?')
